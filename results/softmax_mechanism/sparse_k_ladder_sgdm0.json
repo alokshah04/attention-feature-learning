@@ -1,0 +1,234 @@
+{
+ "opt": "sgd",
+ "momentum": 0.0,
+ "lr": {
+  "Transformer": 0.0053,
+  "Transformer \u00b7 no softmax": 0.003
+ },
+ "T": {
+  "Transformer|k2|n8": [
+   980.0,
+   1200.0,
+   1800.0,
+   1080.0,
+   1060.0
+  ],
+  "Transformer|k2|n16": [
+   4420.0,
+   2780.0,
+   6260.0,
+   3990.0,
+   2720.0
+  ],
+  "Transformer|k2|n32": [
+   15170.0,
+   11490.0,
+   15020.0,
+   "failed",
+   "failed"
+  ],
+  "Transformer|k2|n64": [
+   "failed",
+   "failed",
+   "failed",
+   "skipped",
+   "skipped"
+  ],
+  "Transformer|k3|n8": [
+   7460.0,
+   13260.0,
+   17710.0,
+   19510.0,
+   5070.0
+  ],
+  "Transformer|k3|n16": [
+   "failed",
+   "failed",
+   "failed",
+   "failed",
+   "failed"
+  ],
+  "Transformer|k3|n32": [
+   "skipped",
+   "skipped",
+   "skipped",
+   "skipped",
+   "skipped"
+  ],
+  "Transformer|k3|n64": [
+   "skipped",
+   "skipped",
+   "skipped",
+   "skipped",
+   "skipped"
+  ],
+  "Transformer|k4|n8": [
+   "failed",
+   "failed",
+   "failed",
+   "failed",
+   "failed"
+  ],
+  "Transformer|k4|n16": [
+   "skipped",
+   "skipped",
+   "skipped",
+   "skipped",
+   "skipped"
+  ],
+  "Transformer|k4|n32": [
+   "skipped",
+   "skipped",
+   "skipped",
+   "skipped",
+   "skipped"
+  ],
+  "Transformer|k4|n64": [
+   "skipped",
+   "skipped",
+   "skipped",
+   "skipped",
+   "skipped"
+  ],
+  "Transformer \u00b7 no softmax|k2|n8": [
+   100.0,
+   120.0,
+   120.0,
+   120.0,
+   110.0
+  ],
+  "Transformer \u00b7 no softmax|k2|n16": [
+   120.0,
+   150.0,
+   170.0,
+   110.0,
+   100.0
+  ],
+  "Transformer \u00b7 no softmax|k2|n32": [
+   820.0,
+   5570.0,
+   4620.0,
+   1110.0,
+   2560.0
+  ],
+  "Transformer \u00b7 no softmax|k2|n64": [
+   11490.0,
+   16870.0,
+   "failed",
+   9240.0,
+   17200.0
+  ],
+  "Transformer \u00b7 no softmax|k3|n8": [
+   410.0,
+   360.0,
+   260.0,
+   520.0,
+   340.0
+  ],
+  "Transformer \u00b7 no softmax|k3|n16": [
+   1560.0,
+   1180.0,
+   2140.0,
+   570.0,
+   540.0
+  ],
+  "Transformer \u00b7 no softmax|k3|n32": [
+   "failed",
+   "failed",
+   "failed",
+   "failed",
+   "failed"
+  ],
+  "Transformer \u00b7 no softmax|k3|n64": [
+   "skipped",
+   "skipped",
+   "skipped",
+   "skipped",
+   "skipped"
+  ],
+  "Transformer \u00b7 no softmax|k4|n8": [
+   1680.0,
+   1420.0,
+   450.0,
+   1850.0,
+   890.0
+  ],
+  "Transformer \u00b7 no softmax|k4|n16": [
+   "failed",
+   2640.0,
+   5470.0,
+   11380.0,
+   2860.0
+  ],
+  "Transformer \u00b7 no softmax|k4|n32": [
+   "skipped",
+   "failed",
+   "failed",
+   "failed",
+   "failed"
+  ],
+  "Transformer \u00b7 no softmax|k4|n64": [
+   "skipped",
+   "skipped",
+   "skipped",
+   "skipped",
+   "skipped"
+  ],
+  "Transformer \u00b7 no softmax|k5|n8": [
+   6080.0,
+   2880.0,
+   3540.0,
+   6500.0,
+   4140.0
+  ],
+  "Transformer \u00b7 no softmax|k5|n16": [
+   19510.0,
+   16550.0,
+   19130.0,
+   "failed",
+   "failed"
+  ],
+  "Transformer \u00b7 no softmax|k5|n32": [
+   "failed",
+   "failed",
+   "failed",
+   "skipped",
+   "skipped"
+  ],
+  "Transformer \u00b7 no softmax|k5|n64": [
+   "skipped",
+   "skipped",
+   "skipped",
+   "skipped",
+   "skipped"
+  ],
+  "Transformer \u00b7 no softmax|k6|n8": [
+   "failed",
+   7320.0,
+   9240.0,
+   "failed",
+   15020.0
+  ],
+  "Transformer \u00b7 no softmax|k6|n16": [
+   "skipped",
+   "failed",
+   "failed",
+   "skipped",
+   "failed"
+  ],
+  "Transformer \u00b7 no softmax|k6|n32": [
+   "skipped",
+   "skipped",
+   "skipped",
+   "skipped",
+   "skipped"
+  ],
+  "Transformer \u00b7 no softmax|k6|n64": [
+   "skipped",
+   "skipped",
+   "skipped",
+   "skipped",
+   "skipped"
+  ]
+ }
+}

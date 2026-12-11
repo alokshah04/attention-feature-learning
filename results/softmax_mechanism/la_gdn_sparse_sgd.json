@@ -1,0 +1,252 @@
+{
+ "0|Linear attention|k2|n8": [
+  100.0,
+  60.0,
+  80.0
+ ],
+ "0|Linear attention|k2|n16": [
+  360.0,
+  250.0,
+  440.0
+ ],
+ "0|Linear attention|k2|n32": [
+  990.0,
+  1200.0,
+  970.0
+ ],
+ "0|Linear attention|k2|n64": [
+  4060.0,
+  6440.0,
+  4340.0
+ ],
+ "0|Linear attention|k3|n8": [
+  290.0,
+  230.0,
+  360.0
+ ],
+ "0|Linear attention|k3|n16": [
+  1580.0,
+  1550.0,
+  1850.0
+ ],
+ "0|Linear attention|k3|n32": [
+  6200.0,
+  19890.0,
+  19320.0
+ ],
+ "0|Linear attention|k3|n64": [
+  "failed",
+  "failed",
+  "failed"
+ ],
+ "0|lr": {
+  "Linear attention": "0.0053",
+  "Gated DeltaNet": "0.0053",
+  "Gated DeltaNet [\u22121,1]": "0.0053"
+ },
+ "0|Gated DeltaNet|k2|n8": [
+  130.0,
+  80.0,
+  100.0
+ ],
+ "0|Gated DeltaNet|k2|n16": [
+  390.0,
+  280.0,
+  400.0
+ ],
+ "0|Gated DeltaNet|k2|n32": [
+  1390.0,
+  1430.0,
+  1870.0
+ ],
+ "0|Gated DeltaNet|k2|n64": [
+  3540.0,
+  3000.0,
+  3660.0
+ ],
+ "0|Gated DeltaNet|k3|n8": [
+  460.0,
+  330.0,
+  490.0
+ ],
+ "0|Gated DeltaNet|k3|n16": [
+  2540.0,
+  2360.0,
+  3990.0
+ ],
+ "0|Gated DeltaNet|k3|n32": [
+  11710.0,
+  "failed",
+  "failed"
+ ],
+ "0|Gated DeltaNet|k3|n64": [
+  "failed",
+  "skipped",
+  "skipped"
+ ],
+ "0|Gated DeltaNet [\u22121,1]|k2|n8": [
+  110.0,
+  70.0,
+  90.0
+ ],
+ "0|Gated DeltaNet [\u22121,1]|k2|n16": [
+  280.0,
+  180.0,
+  320.0
+ ],
+ "0|Gated DeltaNet [\u22121,1]|k2|n32": [
+  1020.0,
+  1200.0,
+  1180.0
+ ],
+ "0|Gated DeltaNet [\u22121,1]|k2|n64": [
+  2360.0,
+  2460.0,
+  1830.0
+ ],
+ "0|Gated DeltaNet [\u22121,1]|k3|n8": [
+  230.0,
+  200.0,
+  260.0
+ ],
+ "0|Gated DeltaNet [\u22121,1]|k3|n16": [
+  1060.0,
+  810.0,
+  1710.0
+ ],
+ "0|Gated DeltaNet [\u22121,1]|k3|n32": [
+  10250.0,
+  15320.0,
+  "failed"
+ ],
+ "0|Gated DeltaNet [\u22121,1]|k3|n64": [
+  "failed",
+  "failed",
+  "skipped"
+ ],
+ "0.9|Linear attention|k2|n8": [
+  40.0,
+  20.0,
+  30.0
+ ],
+ "0.9|Linear attention|k2|n16": [
+  80.0,
+  60.0,
+  80.0
+ ],
+ "0.9|Linear attention|k2|n32": [
+  800.0,
+  240.0,
+  300.0
+ ],
+ "0.9|Linear attention|k2|n64": [
+  1540.0,
+  4500.0,
+  3270.0
+ ],
+ "0.9|Linear attention|k3|n8": [
+  80.0,
+  50.0,
+  100.0
+ ],
+ "0.9|Linear attention|k3|n16": [
+  470.0,
+  540.0,
+  300.0
+ ],
+ "0.9|Linear attention|k3|n32": [
+  9690.0,
+  "failed",
+  5170.0
+ ],
+ "0.9|Linear attention|k3|n64": [
+  "failed",
+  "skipped",
+  "failed"
+ ],
+ "0.9|lr": {
+  "Linear attention": "0.0053",
+  "Gated DeltaNet": "0.0075",
+  "Gated DeltaNet [\u22121,1]": "0.0075"
+ },
+ "0.9|Gated DeltaNet|k2|n8": [
+  30.0,
+  20.0,
+  40.0
+ ],
+ "0.9|Gated DeltaNet|k2|n16": [
+  80.0,
+  70.0,
+  70.0
+ ],
+ "0.9|Gated DeltaNet|k2|n32": [
+  380.0,
+  240.0,
+  430.0
+ ],
+ "0.9|Gated DeltaNet|k2|n64": [
+  960.0,
+  1560.0,
+  910.0
+ ],
+ "0.9|Gated DeltaNet|k3|n8": [
+  120.0,
+  100.0,
+  130.0
+ ],
+ "0.9|Gated DeltaNet|k3|n16": [
+  610.0,
+  1020.0,
+  910.0
+ ],
+ "0.9|Gated DeltaNet|k3|n32": [
+  8340.0,
+  13130.0,
+  "failed"
+ ],
+ "0.9|Gated DeltaNet|k3|n64": [
+  "failed",
+  "failed",
+  "skipped"
+ ],
+ "0.9|Gated DeltaNet [\u22121,1]|k2|n8": [
+  30.0,
+  20.0,
+  30.0
+ ],
+ "0.9|Gated DeltaNet [\u22121,1]|k2|n16": [
+  70.0,
+  50.0,
+  60.0
+ ],
+ "0.9|Gated DeltaNet [\u22121,1]|k2|n32": [
+  280.0,
+  180.0,
+  280.0
+ ],
+ "0.9|Gated DeltaNet [\u22121,1]|k2|n64": [
+  780.0,
+  1360.0,
+  430.0
+ ],
+ "0.9|Gated DeltaNet [\u22121,1]|k3|n8": [
+  90.0,
+  40.0,
+  80.0
+ ],
+ "0.9|Gated DeltaNet [\u22121,1]|k3|n16": [
+  230.0,
+  230.0,
+  260.0
+ ],
+ "0.9|Gated DeltaNet [\u22121,1]|k3|n32": [
+  2620.0,
+  11270.0,
+  12400.0
+ ],
+ "0.9|Gated DeltaNet [\u22121,1]|k3|n64": [
+  "failed",
+  "failed",
+  "failed"
+ ]
+}
