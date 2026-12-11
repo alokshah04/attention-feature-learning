@@ -641,7 +641,7 @@
       })();
     </script>
   <style id="claude-scrollbar">@layer claude-scrollbar{*{scrollbar-width:thin}html{scrollbar-color:rgb(128 128 128 / 50%) transparent}}</style><script>
-(function(){"use strict";if(window.__coworkHtmlReviewGuest)return;window.__coworkHtmlReviewGuest=true;var READY_TYPE="__cowork_html_review_ready__";var SEL_CLASS="__cwhr-sel";var CONTEXT_LEN=32;var EXACT_CAP=1000;var port=null;var mode=false;var chordLive=false;var pins=[];var quotes=[];var quoteRanges=Object.create(null);var hoverEl=null;var selected=null;var hasTextSel=false;var rafPending=false;var _MessageChannel=window.MessageChannel;var _topPost=window.top.postMessage.bind(window.top);function visibleText(el){var t=typeof el.innerText==="string"?el.innerText:(el.textContent||"");return t.replace(/\s+/g," ").trim();}var BUBBLE_CURSOR= "url(\"data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'24'%20height%3D'24'%20viewBox%3D'0%200%2024%2024'%3E%3Cpath%20d%3D'M12%20.5h0A11.5%2011.5%200%200%201%2023.5%2012v0A11.5%2011.5%200%200%201%2012%2023.5H2.5a2%202%200%200%201-2-2V12A11.5%2011.5%200%200%201%2012%20.5Z'%20fill%3D'%23fff'%20stroke%3D'rgba(0%2C0%2C0%2C0.22)'%20stroke-width%3D'1'%2F%3E%3C%2Fsvg%3E\") 1 23, url(\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAACjklEQVR4AbRWS2gaURR9TGpiFTUEWpKQkA+EruqizWcRSBRT/G8KKpXiyo0ra1fVNiDFLmypFUo3iht/iO4Uay1FGwtFECl1p6KWLly4CGqrSMTY+wRFQ7WhGYd7Zu697845b+7M8B6BJh+UxcXFG3a7XeTxeHQAC+C12+1+ZLPZhHgMbp8FjLWxAkaj8U48Hg8lEomfIpEoLBaLLTKZTAd4LJFI3kD8HsZ+xGKxoMFgYI9T+JvAtUAg8FylUn3hcDj8ra0t6vLyMmKxWIhCofSAfZyDMRqXy+Wr1eqvPp/vKYjMAEZsRMDpdN6MRCKf+Xz+8cbGBm2kckIAtXShUGgKh8Mnfr9/Ybh0IKDT6a4vLS19EggE+wwGY7jmUj6TyUTQyv35+fmP0MbBexkISKVS+97e3u1LsU0oAo67Go3G1i/pCZjN5t3Nzc0H/zPzPlH/ip8EWvbQYrHs4hwWmN3e3n62traGfZy7MtbX12fYbPYTIKIQOzs7C6urq/cgINVWVlaO4EtjEXq9nken06mksgMZtJthtVp5xNzcHBsEIEWu0Wg0RKVS2USz2WTigFx6hPCkMTfRarXgB6WQzd/j63Q6bdK+nB7j0KnRaCCCIMpTE4D2oEql8m1qAvV6/VSr1U5PIJvN+qFjv6fyBIVC4ZfD4XgJAmekC9RqNZROp1+FQqESCCDSBWCVO1EoFC8wOQZpAnjm0Wj0O/xX94H4HNAzotvtNnreFU6lUgllMplAMpnclcvlp8NURC6Xi8BLGc5N9NvtNqpWq6hcLqN8Pn8OLUkAMe/g4EAOG4WzizcTJpPpA6zFIpfL9Ra2I45/IRgM2lKp1LtisXjs9XpvHR4eHimVythF4n78BwAA//8r8OPFAAAABklEQVQDAPCY8Oae0TJxAAAAAElFTkSuQmCC\") 1 23, default";function injectStyle(){var style=document.createElement("style");var ANY=":not(#__cwhr_)";var MODE="html[data-cwhr-mode]";var COMPOSING=MODE+"[data-cwhr-composing]";style.textContent="."+SEL_CLASS+"{outline:1px solid hsl(40 70% 40%) !important;outline-offset:0;}"+MODE+ANY+","+MODE+" "+ANY+"{cursor:"+BUBBLE_CURSOR+" !important;}"+COMPOSING+ANY+","+COMPOSING+" "+ANY+"{cursor:default !important;}";(document.head||document.documentElement).appendChild(style);}function isUnique(sel){try{return document.querySelectorAll(sel).length===1;}catch(e){return false;}}function hasInvisibles(s){for(var i=0;i<s.length;i++){var c=s.codePointAt(i);if(c>0xffff)i++;if(c<=0x1f||c===0x061c||c===0x070f||c===0xad||(c>=0x7f&&c<=0x9f)||c===0x115f||c===0x1160||c===0x180e||(c>=0x200b&&c<=0x200f)||(c>=0x202a&&c<=0x202e)||(c>=0x2060&&c<=0x2064)||(c>=0x2066&&c<=0x2069)||c===0x3164||c===0xfeff||(c>=0xfff9&&c<=0xfffb)||c===0xffa0||(c>=0xe0000&&c<=0xe007f)){return true;}}return false;}function escapeAttr(v){return String(v).replace(/\\/g,"\\\\").replace(/"/g,'\\"');}function selectorFor(el){if(el.id&&!hasInvisibles(el.id)&&isUnique("#"+CSS.escape(el.id))){return"#"+CSS.escape(el.id);}for(var i=0;i<el.attributes.length;i++){var attr=el.attributes[i];if(attr.name.indexOf("data-")===0&&attr.value&&!hasInvisibles(attr.value)){var dataSel="["+attr.name+'="'+escapeAttr(attr.value)+'"]';if(isUnique(dataSel))return dataSel;}}var parts=[];var cur=el;while(cur&&cur!==document.body&&cur.nodeType===1&&parts.length<10){var sel=cur.tagName.toLowerCase();var parent=cur.parentElement;if(parent){var sameTag=[];for(var c=0;c<parent.children.length;c++){if(parent.children[c].tagName===cur.tagName)sameTag.push(parent.children[c]);}if(sameTag.length>1){sel+=":nth-of-type("+(sameTag.indexOf(cur)+1)+")";}}parts.unshift(sel);if(parent&&parent.id&&!hasInvisibles(parent.id)&&isUnique("#"+CSS.escape(parent.id))){parts.unshift("#"+CSS.escape(parent.id));return parts.join(" > ");}cur=parent;}if(cur===document.body){parts.unshift("body");return parts.join(" > ");}return":not(*)";}function descriptorFor(el){var tag="<"+el.tagName.toLowerCase()+">";var idPart=el.id?" #"+el.id:"";var text=visibleText(el).slice(0,60);var textPart=text?' "'+text+'"':"";var section=el.parentElement;while(section&&(!section.id||section.id.indexOf("artifacts-component-root")===0)){section=section.parentElement;}var sectionPart=section&&section.id?" in #"+section.id:"";return(tag+idPart+textPart+sectionPart).slice(0,400);}function textOffset(node,offset){var body=document.body;if(!body)return-1;try{var pre=document.createRange();pre.selectNodeContents(body);pre.setEnd(node,offset);return pre.toString().length;}catch(e){return-1;}}function rangeForOffsets(start,end){var body=document.body;if(!body)return null;var walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);var acc=0;var range=document.createRange();var haveStart=false;var t;while((t=walker.nextNode())){var next=acc+t.length;if(!haveStart&&start<next){range.setStart(t,start-acc);haveStart=true;}if(haveStart&&end<=next){range.setEnd(t,end-acc);return range;}acc=next;}return null;}function locateQuote(text,q){var ex=q.exact;if(!ex)return null;var hint=q.startOffset>=0?q.startOffset:0;if(text.slice(hint,hint+ex.length)===ex){return{start:hint,end:hint+ex.length};}var best=-1;var bestScore=-1;var bestDist=Infinity;var scanned=0;for(var idx=text.indexOf(ex);idx!==-1&&++scanned<=1000;idx=text.indexOf(ex,idx+1)){var before=text.slice(Math.max(0,idx-CONTEXT_LEN),idx);var after=text.slice(idx+ex.length,idx+ex.length+CONTEXT_LEN);var sc=0;for(var i=1;i<=q.prefix.length&&i<=before.length;i++){if(q.prefix[q.prefix.length-i]!==before[before.length-i])break;sc++;}for(var j=0;j<q.suffix.length&&j<after.length;j++){if(q.suffix[j]!==after[j])break;sc++;}var dist=Math.abs(idx-hint);if(sc>bestScore||(sc===bestScore&&dist<bestDist)){best=idx;bestScore=sc;bestDist=dist;}}return best===-1?null:{start:best,end:best+ex.length};}function collectLineRects(range,cap){var out=[];var rects=range.getClientRects();for(var i=0;i<rects.length&&out.length<cap;i++){var r=rects[i];if(r.width>0&&r.height>0){out.push({x:r.left,y:r.top,w:r.width,h:r.height});}}return out;}function reportTextSel(full){if(!port)return;var sel=window.getSelection();var r=sel&&!sel.isCollapsed&&sel.rangeCount>0?sel.getRangeAt(0):null;if(!r||!document.body||!document.body.contains(r.commonAncestorContainer)){if(hasTextSel){hasTextSel=false;port.postMessage({type:"textClear"});}return;}hasTextSel=true;var br=r.getBoundingClientRect();var msg={type:"textCapture",rect:{x:br.left,y:br.top,w:br.width,h:br.height},lineRects:collectLineRects(r,80),};if(full){var live=document.body.textContent||"";var so=textOffset(r.startContainer,r.startOffset);var eo=textOffset(r.endContainer,r.endOffset);if(so<0||eo<0||eo<=so){hasTextSel=false;port.postMessage({type:"textClear"});return;}var capped=Math.min(eo,so+EXACT_CAP);if(capped<eo){var hc=live.charCodeAt(capped-1);if(hc>=0xd800&&hc<=0xdbff)capped--;}if(capped<=so){port.postMessage(msg);return;}var pStart=Math.max(0,so-CONTEXT_LEN);var pc=live.charCodeAt(pStart);if(pc>=0xdc00&&pc<=0xdfff)pStart++;var sEnd=Math.min(live.length,capped+CONTEXT_LEN);if(sEnd<live.length){var sc=live.charCodeAt(sEnd-1);if(sc>=0xd800&&sc<=0xdbff)sEnd--;}msg.exact=live.slice(so,capped);msg.prefix=live.slice(pStart,so);msg.suffix=live.slice(capped,sEnd);msg.startOffset=so;msg.endOffset=capped;}port.postMessage(msg);}function clearSelection(){if(selected){selected.classList.remove(SEL_CLASS);selected=null;}}var cursorPending=false;var cursorX=-1;var cursorY=-1;function flushCursor(){cursorPending=false;if(!port)return;var hover=null;if(hoverEl&&hoverEl.nodeType===1&&hoverEl!==document.body&&hoverEl!==document.documentElement){var r=hoverEl.getBoundingClientRect();if(r.width>0||r.height>0){hover={x:r.left,y:r.top,w:r.width,h:r.height};}}port.postMessage({type:"cursor",x:cursorX,y:cursorY,hover:hover});}function scheduleCursor(){if(!cursorPending){cursorPending=true;requestAnimationFrame(flushCursor);}}function onMouseMove(ev){if(!mode||!port)return;var de=document.documentElement;if(ev.clientX>=de.clientWidth||ev.clientY>=de.clientHeight){cursorX=-1;cursorY=-1;hoverEl=null;scheduleCursor();return;}cursorX=ev.clientX;cursorY=ev.clientY;hoverEl=ev.target;scheduleCursor();}function onMouseLeave(){if(!mode||!port)return;cursorX=-1;cursorY=-1;hoverEl=null;scheduleCursor();}function onClick(ev){if(!port)return;if(!mode){var s=window.getSelection();if(!s||s.isCollapsed)port.postMessage({type:"clickAway"});return;}ev.preventDefault();ev.stopImmediatePropagation();var el=ev.target;if(!el||el.nodeType!==1||el===document.documentElement)return;if(el===document.body&&el.firstElementChild){}clearSelection();selected=el;el.classList.add(SEL_CLASS);var rect=el.getBoundingClientRect();var pinX=rect.width>0?(ev.clientX-rect.left)/ rect.width:0.5;var pinY=rect.height>0?(ev.clientY-rect.top)/ rect.height:0.5;port.postMessage({type:"capture",selector:selectorFor(el).slice(0,1000),textHint:visibleText(el).slice(0,300),descriptor:descriptorFor(el),pinX:Math.min(1,Math.max(0,pinX)),pinY:Math.min(1,Math.max(0,pinY)),clientX:ev.clientX,clientY:ev.clientY,rectLeft:rect.left,rectTop:rect.top,});}var keyEl=null;var keyAt=-1;function collectBlocks(el,out){for(var c=el.firstElementChild;c&&out.length<2000;c=c.nextElementSibling){var drawn=c.getClientRects().length>0;var own=/^(tr|img|svg|canvas|video|iframe|input|select|textarea|button|pre)$/i.test(c.tagName);for(var n=c.firstChild;n&&!own;n=n.nextSibling)own=n.nodeType===3&&/\S/.test(n.data);if(drawn&&own)out.push(c);var inner=!own||c.querySelector("p,h1,h2,h3,h4,h5,h6,li")?c:null;if(inner&&(drawn||getComputedStyle(c).display==="contents"))collectBlocks(inner,out);}return out;}function step(by){if(!mode||by===null)return onMouseLeave();var blocks=collectBlocks(document.body,[]);var i=blocks.indexOf(keyEl);if(i<0&&keyEl)i=keyAt;if(i<0)i=blocks.findIndex(function(b){return b.getBoundingClientRect().top>=0;});else i+=by;i=Math.max(0,Math.min(blocks.length-1,i));keyEl=hoverEl=blocks[i]||null;keyAt=i;if(!keyEl)return;keyEl.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});cursorX=cursorY=0;scheduleCursor();var tag=keyEl.tagName.toLowerCase();var label=keyEl.getAttribute("aria-label");var drawn=tag==="svg"||tag==="canvas"||keyEl.getAttribute("role")==="img";var text=(drawn&&label)||visibleText(keyEl)||keyEl.getAttribute("alt")||label||"";port.postMessage({type:"block",text:text.slice(0,300),tag:tag,index:i,count:blocks.length});}function pick(){if(!mode||!keyEl||!keyEl.isConnected)return;var r=keyEl.getBoundingClientRect();var nothing=function(){};onClick({target:keyEl,clientX:Math.max(0,r.left)+Math.min(12,r.width/ 2),clientY:Math.max(0,r.top)+Math.min(12,r.height/ 2),preventDefault:nothing,stopImmediatePropagation:nothing,});}function reportRects(){rafPending=false;if(!port)return;if(selected){var sr=selected.getBoundingClientRect();port.postMessage({type:"selRect",left:sr.left,top:sr.top,w:sr.width,h:sr.height,found:(sr.width>0||sr.height>0)&&document.documentElement.contains(selected),});}var rects=[];for(var i=0;i<pins.length;i++){var p=pins[i];var el=null;try{el=document.querySelector(p.selector);}catch(e){el=null;}if(!el){rects.push({id:p.id,x:0,y:0,found:false});continue;}var r=el.getBoundingClientRect();if(r.width===0&&r.height===0){rects.push({id:p.id,x:0,y:0,found:false});continue;}rects.push({id:p.id,x:r.left+p.pinX*r.width,y:r.top+p.pinY*r.height,found:true,});}var quoteRects=[];if(quotes.length>0){var live=null;for(var qi=0;qi<quotes.length;qi++){var q=quotes[qi];var qr=quoteRanges[q.id];if(qr===undefined){if(live===null){live=(document.body&&document.body.textContent)||"";}var loc=locateQuote(live,q);qr=(loc&&rangeForOffsets(loc.start,loc.end))||null;quoteRanges[q.id]=qr;}var qlr=qr?collectLineRects(qr,80):[];quoteRects.push(qlr.length>0?{id:q.id,found:true,lineRects:qlr}:{id:q.id,found:false,lineRects:[]});}}sentScrollY=window.scrollY||0;port.postMessage({type:"rects",rects:rects,quoteRects:quoteRects,scrollY:sentScrollY,});}function scheduleRects(){if(rafPending)return;rafPending=true;var done=false;function run(){if(done)return;done=true;reportRects();}requestAnimationFrame(run);setTimeout(run,150);}var sentScrollY=0;function scheduleAnchoredRects(){if(selected||pins.length>0||quotes.length>0)scheduleRects();}function setMode(on){mode=!!on;document.documentElement.toggleAttribute("data-cwhr-mode",mode);if(!mode){hoverEl=keyEl=null;clearSelection();}}function setComposing(open){document.documentElement.toggleAttribute("data-cwhr-composing",!!open);}function onPortMessage(ev){var data=ev.data;if(!data)return;if(data.type==="mode")setMode(data.on);else if(data.type==="composing")setComposing(data.open);else if(data.type==="chordLive")chordLive=!!data.on;else if(data.type==="step")step(data.by);else if(data.type==="pick")pick();else if(data.type==="pins"){pins=Array.isArray(data.pins)?data.pins:[];scheduleRects();}else if(data.type==="quotes"){quotes=Array.isArray(data.quotes)?data.quotes:[];quoteRanges=Object.create(null);scheduleRects();}else if(data.type==="clearSelection"){clearSelection();}else if(data.type==="clearTextSel"){var ts=window.getSelection();if(ts)ts.removeAllRanges();hasTextSel=false;}else if(data.type==="restoreScroll"){var ry=Number(data.y);if(isFinite(ry)&&ry>0){window.scrollTo(0,ry);window.addEventListener("load",function(){window.scrollTo(0,ry);});}}}function start(){injectStyle();var channel=new _MessageChannel();port=channel.port1;port.onmessage=onPortMessage;_topPost({type:READY_TYPE,token:"21b8a90d-41b9-40e8-8a41-342ed97dbd30"},"*",[channel.port2]);document.addEventListener("mousemove",onMouseMove,true);document.documentElement.addEventListener("mouseleave",onMouseLeave);document.addEventListener("click",onClick,true);function onSelCommit(){reportTextSel(true);}document.addEventListener("mouseup",onSelCommit,true);document.addEventListener("keyup",onSelCommit,true);document.addEventListener("selectionchange",function(){var s=window.getSelection();if(hasTextSel&&(!s||s.isCollapsed))reportTextSel(false);});document.addEventListener("keydown",function(ev){if(ev.key==="Escape"&&port)port.postMessage({type:"dismiss"});if(chordLive&&port&&ev.altKey){var t=ev.composedPath?ev.composedPath()[0]:ev.target;var editable=!!t&&(t.isContentEditable===true||t.tagName==="INPUT"||t.tagName==="TEXTAREA"||t.tagName==="SELECT");if(!editable&&ev.code==="KeyC"&&!ev.metaKey&&!ev.ctrlKey&&!ev.shiftKey)ev.preventDefault();if(!ev.repeat){port.postMessage({type:"chord",key:ev.key,code:ev.code,meta:ev.metaKey,ctrl:ev.ctrlKey,shift:ev.shiftKey,composing:ev.isComposing===true,editable:editable,});}}},true);var textSelPending=false;function scheduleTextSel(){if(textSelPending)return;textSelPending=true;requestAnimationFrame(function(){textSelPending=false;reportTextSel(false);});}function onLayoutChange(){scheduleRects();if(mode&&hoverEl)scheduleCursor();if(hasTextSel)scheduleTextSel();}window.addEventListener("scroll",onLayoutChange,true);window.addEventListener("resize",onLayoutChange);var observer=new MutationObserver(function(){quoteRanges=Object.create(null);scheduleAnchoredRects();if(hasTextSel)scheduleTextSel();});function observe(){if(document.body)observer.observe(document.body,{childList:true,subtree:true});}if(document.body)observe();else document.addEventListener("DOMContentLoaded",observe);setInterval(function(){if((window.scrollY||0)!==sentScrollY)scheduleRects();else scheduleAnchoredRects();},2000);}if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",start);}else{start();}})();
+(function(){"use strict";if(window.__coworkHtmlReviewGuest)return;window.__coworkHtmlReviewGuest=2;var READY_TYPE="__cowork_html_review_ready__";var SEL_CLASS="__cwhr-sel";var CONTEXT_LEN=32;var EXACT_CAP=1000;var port=null;var mode=false;var chordLive=false;var altLive=false;var altText=false;var aiming=false;var altPress=false;var tookWords=false;var pointerEl=null;var overField=false;var pins=[];var quotes=[];var quoteRanges=Object.create(null);var hoverEl=null;var selected=null;var hasTextSel=false;var rafPending=false;var _MessageChannel=window.MessageChannel;var _topPost=window.top.postMessage.bind(window.top);var _frame=window.frameElement;function scaled(px){return _frame&&_frame.offsetWidth?px*_frame.getBoundingClientRect().width/ _frame.offsetWidth:px;}function scaledBox(r){var k=scaled(1);return{x:r.left*k,y:r.top*k,w:r.width*k,h:r.height*k};}function visibleText(el){var t=typeof el.innerText==="string"?el.innerText:(el.textContent||"");return t.replace(/\s+/g," ").trim();}var BUBBLE_CURSOR= "url(\"data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'24'%20height%3D'24'%20viewBox%3D'0%200%2024%2024'%3E%3Cpath%20d%3D'M12%20.5h0A11.5%2011.5%200%200%201%2023.5%2012v0A11.5%2011.5%200%200%201%2012%2023.5H2.5a2%202%200%200%201-2-2V12A11.5%2011.5%200%200%201%2012%20.5Z'%20fill%3D'%23fff'%20stroke%3D'rgba(0%2C0%2C0%2C0.22)'%20stroke-width%3D'1'%2F%3E%3C%2Fsvg%3E\") 1 23, url(\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAACjklEQVR4AbRWS2gaURR9TGpiFTUEWpKQkA+EruqizWcRSBRT/G8KKpXiyo0ra1fVNiDFLmypFUo3iht/iO4Uay1FGwtFECl1p6KWLly4CGqrSMTY+wRFQ7WhGYd7Zu697845b+7M8B6BJh+UxcXFG3a7XeTxeHQAC+C12+1+ZLPZhHgMbp8FjLWxAkaj8U48Hg8lEomfIpEoLBaLLTKZTAd4LJFI3kD8HsZ+xGKxoMFgYI9T+JvAtUAg8FylUn3hcDj8ra0t6vLyMmKxWIhCofSAfZyDMRqXy+Wr1eqvPp/vKYjMAEZsRMDpdN6MRCKf+Xz+8cbGBm2kckIAtXShUGgKh8Mnfr9/Ybh0IKDT6a4vLS19EggE+wwGY7jmUj6TyUTQyv35+fmP0MbBexkISKVS+97e3u1LsU0oAo67Go3G1i/pCZjN5t3Nzc0H/zPzPlH/ip8EWvbQYrHs4hwWmN3e3n62traGfZy7MtbX12fYbPYTIKIQOzs7C6urq/cgINVWVlaO4EtjEXq9nken06mksgMZtJthtVp5xNzcHBsEIEWu0Wg0RKVS2USz2WTigFx6hPCkMTfRarXgB6WQzd/j63Q6bdK+nB7j0KnRaCCCIMpTE4D2oEql8m1qAvV6/VSr1U5PIJvN+qFjv6fyBIVC4ZfD4XgJAmekC9RqNZROp1+FQqESCCDSBWCVO1EoFC8wOQZpAnjm0Wj0O/xX94H4HNAzotvtNnreFU6lUgllMplAMpnclcvlp8NURC6Xi8BLGc5N9NvtNqpWq6hcLqN8Pn8OLUkAMe/g4EAOG4WzizcTJpPpA6zFIpfL9Ra2I45/IRgM2lKp1LtisXjs9XpvHR4eHimVythF4n78BwAA//8r8OPFAAAABklEQVQDAPCY8Oae0TJxAAAAAElFTkSuQmCC\") 1 23, default";function injectStyle(){var style=document.createElement("style");var ANY=":not(#__cwhr_)";var MODE="html[data-cwhr-mode]";var COMPOSING=MODE+"[data-cwhr-composing]";var AIM="html[data-cwhr-aim]";style.textContent="."+SEL_CLASS+"{outline:1px solid hsl(40 70% 40%) !important;outline-offset:0;}"+MODE+ANY+","+MODE+" "+ANY+"{cursor:"+BUBBLE_CURSOR+" !important;}"+COMPOSING+ANY+","+COMPOSING+" "+ANY+"{cursor:default !important;}"+AIM+ANY+","+AIM+" "+ANY+"{cursor:"+BUBBLE_CURSOR+" !important;}";(document.head||document.documentElement).appendChild(style);}function isUnique(sel){try{return document.querySelectorAll(sel).length===1;}catch(e){return false;}}function hasInvisibles(s){for(var i=0;i<s.length;i++){var c=s.codePointAt(i);if(c>0xffff)i++;if(c<=0x1f||c===0x061c||c===0x070f||c===0xad||(c>=0x7f&&c<=0x9f)||c===0x115f||c===0x1160||c===0x180e||(c>=0x200b&&c<=0x200f)||(c>=0x202a&&c<=0x202e)||(c>=0x2060&&c<=0x2064)||(c>=0x2066&&c<=0x2069)||c===0x3164||c===0xfeff||(c>=0xfff9&&c<=0xfffb)||c===0xffa0||(c>=0xe0000&&c<=0xe007f)){return true;}}return false;}function escapeAttr(v){return String(v).replace(/\\/g,"\\\\").replace(/"/g,'\\"');}function selectorFor(el){if(el.id&&!hasInvisibles(el.id)&&isUnique("#"+CSS.escape(el.id))){return"#"+CSS.escape(el.id);}for(var i=0;i<el.attributes.length;i++){var attr=el.attributes[i];if(attr.name.indexOf("data-")===0&&attr.value&&!hasInvisibles(attr.value)){var dataSel="["+attr.name+'="'+escapeAttr(attr.value)+'"]';if(isUnique(dataSel))return dataSel;}}var parts=[];var cur=el;while(cur&&cur!==document.body&&cur.nodeType===1&&parts.length<10){var sel=cur.tagName.toLowerCase();var parent=cur.parentElement;if(parent){var sameTag=[];for(var c=0;c<parent.children.length;c++){if(parent.children[c].tagName===cur.tagName)sameTag.push(parent.children[c]);}if(sameTag.length>1){sel+=":nth-of-type("+(sameTag.indexOf(cur)+1)+")";}}parts.unshift(sel);if(parent&&parent.id&&!hasInvisibles(parent.id)&&isUnique("#"+CSS.escape(parent.id))){parts.unshift("#"+CSS.escape(parent.id));return parts.join(" > ");}cur=parent;}if(cur===document.body){parts.unshift("body");return parts.join(" > ");}return":not(*)";}function descriptorFor(el){var tag="<"+el.tagName.toLowerCase()+">";var idPart=el.id?" #"+el.id:"";var text=visibleText(el).slice(0,60);var textPart=text?' "'+text+'"':"";var section=el.parentElement;while(section&&(!section.id||section.id.indexOf("artifacts-component-root")===0)){section=section.parentElement;}var sectionPart=section&&section.id?" in #"+section.id:"";return(tag+idPart+textPart+sectionPart).slice(0,400);}function textOffset(node,offset){var body=document.body;if(!body)return-1;try{var pre=document.createRange();pre.selectNodeContents(body);pre.setEnd(node,offset);return pre.toString().length;}catch(e){return-1;}}function rangeForOffsets(start,end){var body=document.body;if(!body)return null;var walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);var acc=0;var range=document.createRange();var haveStart=false;var t;while((t=walker.nextNode())){var next=acc+t.length;if(!haveStart&&start<next){range.setStart(t,start-acc);haveStart=true;}if(haveStart&&end<=next){range.setEnd(t,end-acc);return range;}acc=next;}return null;}function locateQuote(text,q){var ex=q.exact;if(!ex)return null;var hint=q.startOffset>=0?q.startOffset:0;if(text.slice(hint,hint+ex.length)===ex){return{start:hint,end:hint+ex.length};}var best=-1;var bestScore=-1;var bestDist=Infinity;var scanned=0;for(var idx=text.indexOf(ex);idx!==-1&&++scanned<=1000;idx=text.indexOf(ex,idx+1)){var before=text.slice(Math.max(0,idx-CONTEXT_LEN),idx);var after=text.slice(idx+ex.length,idx+ex.length+CONTEXT_LEN);var sc=0;for(var i=1;i<=q.prefix.length&&i<=before.length;i++){if(q.prefix[q.prefix.length-i]!==before[before.length-i])break;sc++;}for(var j=0;j<q.suffix.length&&j<after.length;j++){if(q.suffix[j]!==after[j])break;sc++;}var dist=Math.abs(idx-hint);if(sc>bestScore||(sc===bestScore&&dist<bestDist)){best=idx;bestScore=sc;bestDist=dist;}}return best===-1?null:{start:best,end:best+ex.length};}function collectLineRects(range,cap){var out=[];var rects=range.getClientRects();for(var i=0;i<rects.length&&out.length<cap;i++){var r=rects[i];if(r.width>0&&r.height>0){out.push(scaledBox(r));}}return out;}function reportTextSel(full,alt){if(!port)return;var sel=window.getSelection();var r=sel&&!sel.isCollapsed&&sel.rangeCount>0?sel.getRangeAt(0):null;if(!r||!document.body||!document.body.contains(r.commonAncestorContainer)){if(hasTextSel){hasTextSel=false;port.postMessage({type:"textClear"});}return;}hasTextSel=true;var br=r.getBoundingClientRect();var msg={type:"textCapture",rect:scaledBox(br),lineRects:collectLineRects(r,80),};if(full){var live=document.body.textContent||"";var so=textOffset(r.startContainer,r.startOffset);var eo=textOffset(r.endContainer,r.endOffset);if(so<0||eo<0||eo<=so){hasTextSel=false;port.postMessage({type:"textClear"});return;}var capped=Math.min(eo,so+EXACT_CAP);if(capped<eo){var hc=live.charCodeAt(capped-1);if(hc>=0xd800&&hc<=0xdbff)capped--;}if(capped<=so){port.postMessage(msg);return;}var pStart=Math.max(0,so-CONTEXT_LEN);var pc=live.charCodeAt(pStart);if(pc>=0xdc00&&pc<=0xdfff)pStart++;var sEnd=Math.min(live.length,capped+CONTEXT_LEN);if(sEnd<live.length){var sc=live.charCodeAt(sEnd-1);if(sc>=0xd800&&sc<=0xdbff)sEnd--;}msg.exact=live.slice(so,capped);msg.prefix=live.slice(pStart,so);msg.suffix=live.slice(capped,sEnd);msg.startOffset=so;msg.endOffset=capped;msg.alt=alt===true;}port.postMessage(msg);}function clearSelection(){if(selected){selected.classList.remove(SEL_CLASS);selected=null;}}var cursorPending=false;var cursorX=-1;var cursorY=-1;function flushCursor(){cursorPending=false;if(!port)return;var hover=null;if(hoverEl&&hoverEl.nodeType===1&&hoverEl!==document.body&&hoverEl!==document.documentElement){var r=hoverEl.getBoundingClientRect();if(r.width>0||r.height>0){hover=scaledBox(r);}}port.postMessage({type:"cursor",x:scaled(cursorX),y:scaled(cursorY),hover:hover});}function scheduleCursor(){if(!cursorPending){cursorPending=true;requestAnimationFrame(flushCursor);}}function isField(t){return!!t&&(t.isContentEditable===true||t.tagName==="INPUT"||t.tagName==="TEXTAREA"||t.tagName==="SELECT");}function aims(ev){return altLive&&!mode&&!overField&&ev.altKey&&!ev.ctrlKey&&!ev.metaKey&&!ev.shiftKey&&!document.pointerLockElement&&!document.fullscreenElement;}function setAiming(on){if(on===aiming)return;aiming=on;document.documentElement.toggleAttribute("data-cwhr-aim",on);if(!on&&!mode)hideHover();}function deepTarget(ev){return ev.composedPath?ev.composedPath()[0]:ev.target;}function onAltKey(ev){if(altPress)return;setAiming(!!pointerEl&&aims(ev));if(aiming){hoverEl=pointerEl;cursorX=cursorY=0;scheduleCursor();}}function onMouseDown(ev){overField=isField(deepTarget(ev));altPress=ev.button===0&&aims(ev);if(!altPress)return;window.focus();var s=window.getSelection();if(s&&!s.containsNode(ev.target,true))s.removeAllRanges();}function onMouseMove(ev){pointerEl=ev.target;if(!(ev.buttons&1)){altPress=false;overField=isField(deepTarget(ev));setAiming(aims(ev));}if(!(mode||aiming)||!port)return;var de=document.documentElement;if(ev.clientX>=de.clientWidth||ev.clientY>=de.clientHeight){cursorX=-1;cursorY=-1;hoverEl=null;scheduleCursor();return;}cursorX=ev.clientX;cursorY=ev.clientY;hoverEl=ev.target;scheduleCursor();}function hideHover(){cursorX=-1;cursorY=-1;hoverEl=null;scheduleCursor();}function onMouseLeave(){pointerEl=null;setAiming(false);if(mode&&port)hideHover();}function onClick(ev){if(!port)return;var alt=altPress&&!mode&&ev.detail>0;altPress=false;if(!mode&&!alt){var s=window.getSelection();if(!s||s.isCollapsed)port.postMessage({type:"clickAway"});return;}ev.preventDefault();ev.stopImmediatePropagation();if(alt&&tookWords)return;var el=ev.target;if(!el||el.nodeType!==1||el===document.documentElement)return;if(el===document.body&&el.firstElementChild){}clearSelection();selected=el;el.classList.add(SEL_CLASS);var rect=el.getBoundingClientRect();var pinX=rect.width>0?(ev.clientX-rect.left)/ rect.width:0.5;var pinY=rect.height>0?(ev.clientY-rect.top)/ rect.height:0.5;port.postMessage({type:"capture",selector:selectorFor(el).slice(0,1000),textHint:visibleText(el).slice(0,300),descriptor:descriptorFor(el),pinX:Math.min(1,Math.max(0,pinX)),pinY:Math.min(1,Math.max(0,pinY)),clientX:scaled(ev.clientX),clientY:scaled(ev.clientY),rectLeft:scaled(rect.left),rectTop:scaled(rect.top),alt:alt,});}var keyEl=null;var keyAt=-1;function collectBlocks(el,out){for(var c=el.firstElementChild;c&&out.length<2000;c=c.nextElementSibling){var drawn=c.getClientRects().length>0;var own=/^(tr|img|svg|canvas|video|iframe|input|select|textarea|button|pre)$/i.test(c.tagName);for(var n=c.firstChild;n&&!own;n=n.nextSibling)own=n.nodeType===3&&/\S/.test(n.data);if(drawn&&own)out.push(c);var inner=!own||c.querySelector("p,h1,h2,h3,h4,h5,h6,li")?c:null;if(inner&&(drawn||getComputedStyle(c).display==="contents"))collectBlocks(inner,out);}return out;}function step(by){if(!mode||by===null)return onMouseLeave();var blocks=collectBlocks(document.body,[]);var i=blocks.indexOf(keyEl);if(i<0&&keyEl)i=keyAt;if(i<0)i=blocks.findIndex(function(b){return b.getBoundingClientRect().top>=0;});else i+=by;i=Math.max(0,Math.min(blocks.length-1,i));keyEl=hoverEl=blocks[i]||null;keyAt=i;if(!keyEl)return;keyEl.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});cursorX=cursorY=0;scheduleCursor();var tag=keyEl.tagName.toLowerCase();var label=keyEl.getAttribute("aria-label");var drawn=tag==="svg"||tag==="canvas"||keyEl.getAttribute("role")==="img";var text=(drawn&&label)||visibleText(keyEl)||keyEl.getAttribute("alt")||label||"";port.postMessage({type:"block",text:text.slice(0,300),tag:tag,index:i,count:blocks.length});}function pick(){if(!mode||!keyEl||!keyEl.isConnected)return;var r=keyEl.getBoundingClientRect();var nothing=function(){};onClick({target:keyEl,clientX:Math.max(0,r.left)+Math.min(12,r.width/ 2),clientY:Math.max(0,r.top)+Math.min(12,r.height/ 2),preventDefault:nothing,stopImmediatePropagation:nothing,});}function reportRects(){rafPending=false;if(!port)return;if(selected){var sr=scaledBox(selected.getBoundingClientRect());port.postMessage({type:"selRect",left:sr.x,top:sr.y,w:sr.w,h:sr.h,found:(sr.w>0||sr.h>0)&&document.documentElement.contains(selected),});}var rects=[];for(var i=0;i<pins.length;i++){var p=pins[i];var el=null;try{el=document.querySelector(p.selector);}catch(e){el=null;}if(!el){rects.push({id:p.id,x:0,y:0,found:false});continue;}var r=el.getBoundingClientRect();if(r.width===0&&r.height===0){rects.push({id:p.id,x:0,y:0,found:false});continue;}rects.push({id:p.id,x:scaled(r.left+p.pinX*r.width),y:scaled(r.top+p.pinY*r.height),found:true,});}var quoteRects=[];if(quotes.length>0){var live=null;for(var qi=0;qi<quotes.length;qi++){var q=quotes[qi];var qr=quoteRanges[q.id];if(qr===undefined){if(live===null){live=(document.body&&document.body.textContent)||"";}var loc=locateQuote(live,q);qr=(loc&&rangeForOffsets(loc.start,loc.end))||null;quoteRanges[q.id]=qr;}var qlr=qr?collectLineRects(qr,80):[];quoteRects.push(qlr.length>0?{id:q.id,found:true,lineRects:qlr}:{id:q.id,found:false,lineRects:[]});}}if(revealId!==null&&!revealed&&reveal())return reportRects();sentScrollY=window.scrollY||0;port.postMessage({type:"rects",rects:rects,quoteRects:quoteRects,scrollY:sentScrollY,reveal:revealId,});}var revealId=null;var revealed=false;function endReveal(){revealId=null;}function revealAgain(){revealed=false;scheduleRects();}function reveal(){var pin=pins.find(function(p){return p.id===revealId;});var range=quoteRanges[revealId];var el=null;try{el=pin?document.querySelector(pin.selector):range&&range.startContainer.parentElement;}catch(e){return;}if(!el||(pin?el:range).getBoundingClientRect().height===0)return;revealed=true;function spot(){var r=(pin?el:range).getBoundingClientRect();return{x:r.left+(pin?pin.pinX*r.width:1),y:r.top+(pin?pin.pinY*r.height:1),};}var at=spot();if(el.contains(document.elementFromPoint(at.x,at.y)))return;function centre(scroller,style,r){var p=spot();var locked=/hidden|clip/;var movesX=!locked.test(style.overflowX)&&(p.x<r.left||p.x>r.right);scroller.scrollBy({left:movesX?p.x-(r.left+r.right)/ 2:0,top:locked.test(style.overflowY)?0:p.y-(r.top+r.bottom)/ 2,behavior:"instant",});}var root=document.documentElement;for(var box=el;box!==root;box=box.parentElement){var own=getComputedStyle(box);if(box!==el||!pin)centre(box,own,box.getBoundingClientRect());if(own.position==="fixed")return true;}var page=getComputedStyle(root).overflow==="visible"?document.body:root;centre(window,getComputedStyle(page),new DOMRect(0,0,window.innerWidth,window.innerHeight));return true;}function scheduleRects(){if(rafPending)return;rafPending=true;var done=false;function run(){if(done)return;done=true;reportRects();}requestAnimationFrame(run);setTimeout(run,150);}var sentScrollY=0;function scheduleAnchoredRects(){if(selected||pins.length>0||quotes.length>0)scheduleRects();}function setMode(on){mode=!!on;setAiming(false);document.documentElement.toggleAttribute("data-cwhr-mode",mode);if(!mode){hoverEl=keyEl=null;if(altLive)hideHover();clearSelection();}}function setComposing(open){document.documentElement.toggleAttribute("data-cwhr-composing",!!open);}function onPortMessage(ev){var data=ev.data;if(!data)return;if(data.type==="mode")setMode(data.on);else if(data.type==="composing")setComposing(data.open);else if(data.type==="chordLive")chordLive=!!data.on;else if(data.type==="alt"){altLive=!!data.on;altText=!!data.text;setAiming(false);}else if(data.type==="step")step(data.by);else if(data.type==="pick")pick();else if(data.type==="reveal"){revealId=data.id;revealed=false;reportRects();}else if(data.type==="pins"){pins=Array.isArray(data.pins)?data.pins:[];scheduleRects();}else if(data.type==="quotes"){quotes=Array.isArray(data.quotes)?data.quotes:[];quoteRanges=Object.create(null);scheduleRects();}else if(data.type==="clearSelection"){clearSelection();}else if(data.type==="clearTextSel"){var ts=window.getSelection();if(ts)ts.removeAllRanges();if(hasTextSel)port.postMessage({type:"textClear"});hasTextSel=false;}else if(data.type==="restoreScroll"){var ry=Number(data.y);if(isFinite(ry)&&ry>0){window.scrollTo(0,ry);window.addEventListener("load",function(){window.scrollTo(0,ry);});}}}function start(){injectStyle();var channel=new _MessageChannel();port=channel.port1;port.onmessage=onPortMessage;_topPost({type:READY_TYPE,token:"1a541205-2c11-40be-bbd8-d49f29bf6166"},"*",[channel.port2]);document.addEventListener("mousemove",onMouseMove,true);document.documentElement.addEventListener("mouseleave",onMouseLeave);document.addEventListener("click",onClick,true);function onSelCommit(){reportTextSel(true);}document.addEventListener("mousedown",onMouseDown,true);document.addEventListener("mouseup",function(){var s=window.getSelection();tookWords=altPress&&altText&&!!s&&/\S/.test(s.toString());reportTextSel(true,tookWords);},true);document.addEventListener("dragstart",function(ev){if(altPress)ev.preventDefault();},true);document.addEventListener("keyup",onSelCommit,true);document.addEventListener("keyup",onAltKey,true);document.addEventListener("keydown",onAltKey,true);window.addEventListener("blur",function(){setAiming(false);});document.addEventListener("selectionchange",function(){var s=window.getSelection();if(hasTextSel&&(!s||s.isCollapsed))reportTextSel(false);});document.addEventListener("keydown",function(ev){if(ev.key==="Escape"&&port)port.postMessage({type:"dismiss"});if(chordLive&&port&&ev.altKey){var editable=isField(deepTarget(ev));if(!editable&&ev.code==="KeyC"&&!ev.metaKey&&!ev.ctrlKey&&!ev.shiftKey)ev.preventDefault();if(!ev.repeat){port.postMessage({type:"chord",key:ev.key,code:ev.code,meta:ev.metaKey,ctrl:ev.ctrlKey,shift:ev.shiftKey,composing:ev.isComposing===true,editable:editable,});}}},true);var textSelPending=false;function scheduleTextSel(){if(textSelPending)return;textSelPending=true;requestAnimationFrame(function(){textSelPending=false;reportTextSel(false);});}function onLayoutChange(){scheduleRects();if((mode||aiming)&&hoverEl)scheduleCursor();if(hasTextSel)scheduleTextSel();}window.addEventListener("scroll",onLayoutChange,true);window.addEventListener("resize",onLayoutChange);window.addEventListener("resize",revealAgain);window.addEventListener("load",revealAgain);["wheel","pointerdown","mousedown","keydown"].forEach(function(type){window.addEventListener(type,endReveal,{capture:true,passive:true});});var observer=new MutationObserver(function(){quoteRanges=Object.create(null);scheduleAnchoredRects();if(hasTextSel)scheduleTextSel();});function observe(){if(document.body)observer.observe(document.body,{childList:true,subtree:true});}if(document.body)observe();else document.addEventListener("DOMContentLoaded",observe);setInterval(function(){if((window.scrollY||0)!==sentScrollY)scheduleRects();else scheduleAnchoredRects();},2000);}if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",start);}else{start();}})();
 </script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -931,19 +931,15 @@ window.MathJax = {
 <p>Within these constraints, our core findings are:</p>
 <ol>
   <li>
-    <b>Softmax makes parity more expensive.</b>
-    On full parity, every additional bit shrinks the Fourier weight on the degree-$n$ product by a
-    factor of order $1/n$, where without softmax the factor is a constant. We trace this back to the
-    averaging property of softmax. Removing the average restores learning. On sparse parity the same
-    handicap shows up under SGD, but Adam narrows it.
+    <b>Softmax increases the sample complexity of learning parity.</b>
+    On full parity, each additional bit shrinks the Fourier weight on the degree-$n$ product by a
+    factor of order $1/n$. Without softmax this factor is a constant. We attribute this to averaging. Both removing softmax and subtracting the average and rescaling at least 7 of 10 seeds learn ten-bit parity within the budget, against 0 of 10 with softmax. On sparse parity, the gap persists
+    under SGD but is smaller under AdamW.
   </li>
   <li>
     <b>Linear attention and Gated DeltaNet learn after a plateau whose length we can somewhat predict.</b>
-    We model the training dynamics as a feedback loop between the readout and the features. Linearizing
-    at initialization and solving gives exponential growth, and the plateau is the time that growth
-    takes. Assuming the escape rate is proportional to the initial overlap leaves one constant to fit.
-    The fitted law predicts, on held-out runs, how long the plateau lasts and whether a run learns
-    within the budget.
+    We study the coupled dynamics of the readout and the features. Linearizing these dynamics gives
+    exponential growth in the parity coefficient. This is about where we ran out of time. If we assume the initial overlap and growth rate are proportional, we're able to fit a law to roughly estimate plateau length and whether a run will learn within our budget.
   </li>
 </ol>
 
@@ -1023,8 +1019,7 @@ window.MathJax = {
 <details class="more">
   <summary>Why not cross-entropy?</summary>
   <p>
-    TLDR it makes the math easier. Near $f = 0$, which is where a model sits before it has learned
-    anything, cross-entropy is the same loss up to constants. With label $y = \chi_S(x) \in \{\pm 1\}$ and
+    It makes the math easier. Near $f = 0$, cross-entropy is the same loss up to constants. With label $y = \chi_S(x) \in \{\pm 1\}$ and
     logit $f$,
   </p>
   \[
@@ -1046,8 +1041,7 @@ window.MathJax = {
 \end{equation}
 <p>
   Here $m_t$ is the part that does not depend on the bit (the position, for instance) and $d$ is the
-  direction that flips sign with the bit. A token that takes only two values can always be written this
-  way, so nothing is being assumed.
+  direction that flips sign with the bit.
 </p>
 <p>
   The layers turn these embeddings into a feature vector $z(x) \in \R^D$ at the readout position, and a
@@ -1067,7 +1061,7 @@ window.MathJax = {
   o_t = \sum_{i \le t} w_{ti}\, v_i ,
 \end{equation}
 <p>
-  and the only thing that changes from one model to the next is the weights $w_{ti}$.
+  the only thing that changes are the weights $w_{ti}$.
 </p>
 
 <p><b>Softmax attention</b> (<a class="cite" href="#ref-vaswani2017">Vaswani et al. 2017</a>) exponentiates the query–key scores and normalizes them:</p>
@@ -1083,16 +1077,15 @@ window.MathJax = {
   w_{ti} = q_t^\top k_i .
 \end{equation}
 <p>
-  Now a weight can have either sign, and the weights do not have to sum to anything. The output is a
-  signed sum of the values. Linear attention is usually written as a recurrence on a matrix-valued state,
+  The weights are signed and unnormalized, so the output is a signed sum of the values. Linear attention is usually written as a recurrence on a matrix-valued state,
   $S_t = S_{t-1} + v_t k_t^\top$ with $o_t = S_t q_t$, which is the same thing. It's slightly more illuminating to think of the state as an associative memory that
-  files the value $v_t$ under the key $k_t$, and the query looks it up (<a class="cite" href="#ref-schlag2021">Schlag et al. 2021</a>).
+  stores the value $v_t$ under the key $k_t$ and is read with the query (<a class="cite" href="#ref-schlag2021">Schlag et al. 2021</a>).
 </p>
 
 <details class="more">
   <summary>Alternative Derivation</summary>
   <p>
-    Linear recurrent models can be read as online learners (see Table 1 of <a class="cite" href="#ref-yang2025">Yang et al. (2025)</a>). In that view the
+    Linear recurrent models can be read as online learners (<a class="cite" href="#ref-yang2025">Yang et al. 2025</a>). The
     update is the solution of
   </p>
   \[
@@ -1110,9 +1103,9 @@ window.MathJax = {
 </details>
 
 <p>
-  <b>Gated DeltaNet</b> (GDN; <a class="cite" href="#ref-yang2025">Yang et al. 2025</a>). Linear attention adds $v_t k_t^\top$ to the memory no matter what $S_{t-1}$
-  already stores under $k_t$. GDN instead reads what the memory currently returns for $k_t$,
-  writes only the correction, as in DeltaNet (<a class="cite" href="#ref-schlag2021">Schlag et al. 2021</a>; <a class="cite" href="#ref-yang2024">Yang et al. 2024</a>), and lets the old state decay a little:
+  <b>Gated DeltaNet</b> (GDN; <a class="cite" href="#ref-yang2025">Yang et al. 2025</a>). Linear attention always updates $S_t$ with $v_t k_t^\top$ regardless of what $S_{t-1}$
+  already stores under $k_t$. GDN instead reads the current estimate $S_{t-1} k_t$,
+  writes only the correction, as in DeltaNet (<a class="cite" href="#ref-schlag2021">Schlag et al. 2021</a>; <a class="cite" href="#ref-yang2024">Yang et al. 2024</a>), and applies a decay/forget gate:
 </p>
 \begin{equation}\label{eq:gdn}
   \begin{aligned}
@@ -1121,16 +1114,14 @@ window.MathJax = {
   \end{aligned}
 \end{equation}
 <p>
-  $\alpha_t \in (0,1)$ is how much of the old state is kept, and $\beta_t$ is how strongly the new pair is
-  written. Unrolling the recurrence from $S_0 = 0$ puts GDN in the same form as everything else, a
-  weighted sum \eqref{eq:sum} with
+  Interpret $\alpha_t \in (0,1)$ as how much of the old state is kept, and $\beta_t$ as how strongly the new pair is
+  written. Unrolling the recurrence from $S_0 = 0$ expresses GDN as a weighted sum \eqref{eq:sum} with
 </p>
 \begin{equation}\label{eq:gdn-weights}
   w_{ti} = \beta_i\, k_i^\top A_{i+1} \cdots A_t\, q_t .
 \end{equation}
 <p>
-  This is still a key–query inner product. The query is first passed back through every decay and
-  correction that happened after token $i$ was written. So GDN, like linear attention, takes a signed sum.
+  The query is transformed by the intervening state transitions. So GDN, like linear attention, takes a signed sum.
 </p>
 
 <details class="more">
@@ -1159,13 +1150,11 @@ window.MathJax = {
 </details>
 
 <p>
-  The usual range is $\beta_t \in (0,1)$. With unit-length keys, each write multiplies whatever is stored
-  along $k_t$ by $1 - \beta_t$ (times the decay), so in that range a write can only shrink it. We also
-  run a variant with $\beta_t \in (0,2)$, as in <a class="cite" href="#ref-grazzi2025">Grazzi et al. (2025)</a>, where the factor ranges over $(-1, 1)$ and a single token can
-  flip the sign of what is stored. We call it GDN&nbsp;[−1,&nbsp;1].
+  The usual range is $\beta_t \in (0,1)$. We also
+  run a variant with $\beta_t \in (0,2)$, as in <a class="cite" href="#ref-grazzi2025">Grazzi et al. (2025)</a>, where the state eigenvalues range over $(-1, 1)$. This enables a single token to flip the sign of what is stored. We call it GDN&nbsp;[−1,&nbsp;1].
 </p>
 <p>
-  GDN is close to what is deployed at scale. Kimi Delta Attention uses the update \eqref{eq:gdn} with a
+  It should be noted that GDN is quite close to what is implemented at scale. Kimi Delta Attention uses the update \eqref{eq:gdn} with a
   per-channel forget gate in place of the scalar $\alpha_t$ (<a class="cite" href="#ref-kimi2025">Kimi Team et al. 2025</a>).
 </p>
 
@@ -1181,12 +1170,12 @@ window.MathJax = {
 
 <p>
   We train five models of the same size: a transformer with softmax attention, the same transformer with
-  the softmax removed, linear attention, GDN, and GDN&nbsp;[−1,&nbsp;1]. The second one is our control. Its
-  attention weights are the raw scores $q_t^\top k_i$ of \eqref{eq:la}, and nothing else about the
-  transformer changes. We call it the softmax-less transformer.
+  the softmax removed, linear attention, GDN, and GDN&nbsp;[−1,&nbsp;1]. Removing the softmax means
+  attention weights are the raw scores $q_t^\top k_i$ of \eqref{eq:la}. Nothing else about the
+  transformer changes.
 </p>
 <p>
-  Every model has width 128 and depth 4, ~0.53 million parameters. Every run gets
+  Every model has width 128 and depth 4, ~0.53 million parameters for the transformers and ~0.60 million for linear attention and GDN. Every run gets
   the same budget: 20,000 steps, each on a fresh batch of 256 random inputs, so 5.12 million samples in
   all. The learning rate is tuned separately for every cell, meaning every combination of model, task
   and $n$. When we say a model did not learn, we mean within this budget.
@@ -1219,9 +1208,9 @@ window.MathJax = {
 <h3>Quantities we track</h3>
 
 <p>
-  To aid with debugging and analysis, we measure a few quantities at initialization and over the course
+  To aid with analysis, we measure a few quantities at initialization and over the course
   of training. The first is the <em>parity coefficient</em> $c := \E[f \chi_S]$, the part of the
-  model’s output that lies along the target. Squared loss separates it from everything else:
+  model’s output that lies along the target. We rewrite the squared loss:
 </p>
 \begin{equation}\label{eq:loss-fourier}
   L = \sum_{B \neq S} \hat f(B)^2 + (1 - c)^2 , \qquad \hat f(B) := \E[f \chi_B] .
@@ -1246,8 +1235,7 @@ window.MathJax = {
 </details>
 
 <p>
-  The same expansion applies to the features $z(x)$, one coordinate at a time. That lets us ask what a
-  model has to work with before any training happens. We use four quantities, all measured at
+  The same expansion applies to the features $z(x)$, one coordinate at a time. We use four quantities, all measured at
   initialization.
 </p>
 
@@ -1255,7 +1243,7 @@ window.MathJax = {
 <table class="defs">
   <tr>
     <td>$h := \E[z\, \chi_S] \in \R^D$</td>
-    <td>How much of the target is already in the features. $\|h\|$ is its <em>amplitude</em>.</td>
+    <td>The target Fourier coefficient of the features. $\|h\|$ is its <em>amplitude</em>.</td>
   </tr>
   <tr>
     <td>$M_k := \dfrac{\sum_{|B| = k} \|\E[z \chi_B]\|^2}{\sum_{B \neq \emptyset} \|\E[z \chi_B]\|^2}$</td>
@@ -1279,7 +1267,7 @@ window.MathJax = {
 
 <!-- ===================================== RESULT 1 ===================================== -->
 
-<h2>Softmax pays more for every bit</h2>
+<h2>Full parity with and without softmax</h2>
 
 <p>
   We start by replicating softmax attention's known struggle with parity (<a class="cite" href="#ref-hahn2020">Hahn 2020</a>; <a class="cite" href="#ref-chiang2022">Chiang &amp; Cholak 2022</a>; <a class="cite" href="#ref-hahn2024">Hahn &amp; Rofin 2024</a>). After performing various ablations on the transformer, we found that removing the softmax, so that the attention output is $QK^\top V$, helped the most.
@@ -1353,16 +1341,14 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 </figure>
 
 <p>
-  The two models start level at four bits and are more than seven orders of magnitude apart by twelve.
-  Without softmax, two more bits cost a factor of a few hundred at most. With softmax they cost a factor
-  of thousands. Why?
+  Clearly, the gradient signal decays substantially faster with $n$ under softmax. Why?
 </p>
 
 
-<h2>A heuristic explanation</h2>
+<h2>A Fourier analysis at initialization</h2>
 
 <p>
-  TLDR: softmax is an average.
+  This boils down to softmax being an average.
 </p>
 
 <h3>Softmax is an average plus a small correction</h3>
@@ -1377,9 +1363,7 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
   o_t &= \underbrace{\frac{1}{N} \sum_i v_i}_{\text{average}} \;+\; \underbrace{\frac{1}{N} \sum_i (s_{ti} - \bar s_t)\, v_i}_{\text{correction}} \;+\; O(s^2) . \label{eq:avg-correction}
 \end{align}
 <p>
-  To leading order softmax attention ignores the scores and takes a plain average over positions. The
-  part that depends on the scores, the only part that can multiply one token by another, arrives with a
-  $1/N$ in front of it.
+  To the first order softmax attention ignores the scores and takes a plain average over positions. The correction is also scaled by $1/N$.
 </p>
 
 <details class="more">
@@ -1403,7 +1387,7 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 </details>
 
 <p>
-  This $1/N$ dilution of each token is the mechanism behind the limitation results of <a class="cite" href="#ref-hahn2020">Hahn (2020)</a>, and what the
+  The $1/N$ dilution is the mechanism behind the results of <a class="cite" href="#ref-hahn2020">Hahn (2020)</a>, and what the
   fix of <a class="cite" href="#ref-chiang2022">Chiang &amp; Cholak (2022)</a> works against. <a class="cite" href="#ref-hoffmann2024">Hoffmann et al. (2024)</a> also connect slow learning in transformers to small gradients through softmax. We show how it compounds with the number of bits in the product.
 </p>
 
@@ -1416,19 +1400,18 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 \end{equation}
 <p>
   The first term is order one. The second is a fixed direction times the average of $n$ random signs,
-  and an average of $n$ random signs has size $1/\sqrt{n}$. This is just the law of large numbers. Call $\varepsilon$ the size of the bit part relative to
+  and an average of $n$ random signs has size $1/\sqrt{n}$. Call $\varepsilon$ the size of the bit part relative to
   the constant part. For softmax, $\varepsilon^2 \propto 1/n$.
 </p>
 <p>
-  A signed sum behaves differently, because nothing is divided by $N$. Its bit part is a sum of $n$
+  In  signed sum, the bit part is a sum of $n$
   random signs, of size $\sqrt{n}$. If the part that does not depend on the bits also only adds up to
   about $\sqrt{n}$, the ratio $\varepsilon$ no longer depends on $n$. We will assume this holds.
 </p>
 
 <aside class="caveat">
   <b>Assumption 1 (incoherence).</b> In a signed sum, the terms that do not depend on the bits are
-  mostly specific to their token. Whatever component they share across tokens is small enough that it
-  has not yet added up: $n \ll n_\times$, where $n_\times$ is the ratio of their token-to-token
+  mostly specific to their token. Whatever component they share across tokens is small enough such that: $n \ll n_\times$, where $n_\times$ is the ratio of their token-to-token
   variance to the squared norm of the shared component. Then their sum grows like $\sqrt{n}$, not
   like $n$.
 </aside>
@@ -1459,10 +1442,9 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
   \end{aligned}
   \]
   <p>
-    For $n \ll n_\times$ the bits and the constant part both grow like $\sqrt{n}$ and their ratio is
-    the fixed number $\varepsilon_0$. This is what “order one” means for a signed sum, and it is
-    Assumption 1. For $n \gg n_\times$ the shared component takes over and $\varepsilon$ decays like
-    $n^{-1/2}$, as it does for softmax. The shared component is never zero: the term $\omega' W_v d$
+    For $n \ll n_\times$ the bit-dependent and constant components both grow like $\sqrt{n}$ and their
+    ratio is the fixed number $\varepsilon_0$. For $n \gg n_\times$ the shared component dominates and $\varepsilon$ decays like
+    $n^{-1/2}$, as it does for softmax. The shared component is never zero:the term $\omega' W_v d$
     is the same for every token by construction. The average \eqref{eq:avg-split} is the extreme case
     where everything constant is shared, so its $n_\times$ is of order one.
   </p>
@@ -1504,17 +1486,17 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
  </figure>
 
 <p>
-  Under softmax $\hat\varepsilon^2$ falls roughly like $1/n$, as given by the law of large numbers. Without softmax it does not fall until past 64 tokens, where the shared component catches up.
+  Under softmax $\hat\varepsilon^2$ falls roughly like $1/n$, as given by the law of large numbers. Without softmax it does not fall until past 64 tokens, where the shared component becomes significant.
 </p>
 
-<h3>Every extra bit costs another factor of $n$</h3>
+<h3>Scaling of higher-degree Fourier coefficients</h3>
 
 <p>
-  The attention output next goes through a normalization and then the MLP. The normalization divides
-  everything by the same number, so it leaves $\varepsilon$ alone. The MLP forms the bit product by applying a nonlinearity to a constant plus $\varepsilon$ times something that carries the
-  bits. To see how much of a $k$-bit product comes out, we expand the nonlinearity in Hermite
+  To first order, assume that normalization preserves the relative scale of the bit-dependent
+  component. We then model the input to a subsequent nonlinearity as $\bar u + \varepsilon g$, where
+  $g = n^{-1/2} \sum_i x_i$. We expand the nonlinearity in Hermite
   polynomials (<a class="cite" href="#ref-benarous2021">Ben Arous et al. 2021</a>; see also <a class="cite" href="#ref-damian">Damian 2026</a>), and read off the
-  coefficients with Stein’s lemma (<a class="cite" href="#ref-stein1981">Stein 1981</a>). Each bit in the product costs one factor of $\varepsilon$. In terms of the Fourier
+  coefficients with Stein’s lemma (<a class="cite" href="#ref-stein1981">Stein 1981</a>). Each bit in the product contributes one factor of $\varepsilon$. In terms of the Fourier
   weight $M_k$ from the table of measurements,
 </p>
 \begin{equation}\label{eq:degree-ratio}
@@ -1523,7 +1505,7 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 
 <p class="key">
   Each extra bit in the product multiplies the Fourier weight by a factor proportional to
-  $\varepsilon^2$. For a signed sum that factor is order one. For softmax it is $1/n$: every extra bit
+  $\varepsilon^2$. For a signed sum that factor is order one. For softmax it is $1/n$, so each additional bit
   costs softmax another factor of $n$.
 </p>
 
@@ -1566,7 +1548,7 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
   \end{aligned}
   \]
   <p>
-    With $F(G) = \varphi(\bar u + \varepsilon G)$, every derivative brings down one $\varepsilon$:
+    With $F(G) = \varphi(\bar u + \varepsilon G)$, each derivative contributes a factor of $\varepsilon$:
     $\vartheta_k = \varepsilon^k C_k$ with $C_k := \E[\varphi^{(k)}(\bar u + \varepsilon G)]$.
   </p>
   <p>
@@ -1582,7 +1564,7 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
   \]
   <p>
     The first identity is exact. The second holds for a fixed $k$ and large $n$.
-    This is why we use Hermite polynomials and not powers of $g$. In $g^2$ the diagonal terms
+   In $g^2$ the diagonal terms
     $x_i^2 = 1$ add up to a constant, and the $-1$ in $\He_2$ removes exactly that constant. The
     coefficient of one $k$-bit parity in $\varphi(u)$ is therefore
   </p>
@@ -1606,24 +1588,23 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 </details>
 
 <aside class="caveat">
-  <b>Not rigorous.</b> One layer, at initialization, one coordinate at a time, with the normalized sum
-  of bits treated as Gaussian, for fixed $k$ and large $n$. On the full models at initialization the
+  <b>Not rigorous.</b> Our analysis is looks at one layer at initialization and one coordinate at a time, with the normalized sum
+  of bits treated as Gaussian, for fixed $k$ and large $n$. On the full models at initialization, the
   measured ratio $M_{k+1}/M_k$ is 0.004 to 0.03 with softmax and 0.07 to 0.14 without ($n$ from 8 to 12).
 </aside>
 
-<h3>Why this slows learning</h3>
+<h3>Implications for the gradient signal</h3>
 
 <p>
-  The label enters the loss \eqref{eq:loss-fourier} only through the parity coefficient
-  $c = a^\top h$, where $h$ is how much of the target the features carry. If $h$ is tiny, and stays tiny
-  when the parameters move a little, the label is nearly invisible to gradient descent. Full parity is
-  the product of all $n$ bits, which is the degree where softmax leaves the least weight. That is the
-  gap in Figure 2.
+  The target-dependent term in the loss \eqref{eq:loss-fourier} is determined by $c = a^\top h$. If
+  both $h$ and its parameter derivatives are small at initialization, we expect a correspondingly small
+  gradient signal. Our preceding heuristic suggests that this signal should decay faster with parity
+  degree under softmax, consistent with Figure 2.
 </p>
 
 
 
-<h2>Testing the explanation</h2>
+<h2>Centering and rescaling softmax</h2>
 
 <p>
   If the averaging in softmax is the problem, two ablations should help. First, just remove the softmax
@@ -1635,7 +1616,7 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 \end{equation}
 
 
-<p>Under the same conditions as Figure 1, here is what happens at ten bits, where the softmax transformer never fit in the budget.</p>
+<p>Under the same conditions as Figure 1, >here is what happens at ten bits, where the softmax transformer never fit in the budget: </p>
 
 <figure id="fig-ablation">
   <div class="chart" id="chart-ablation"></div>
@@ -1658,12 +1639,10 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 
 <p>
   Removing the average and rescaling brings ten-bit parity back inside the budget, about as often as
-  removing the softmax altogether and in fewer samples.
-</p>
+  removing the softmax altogether and in fewer samples</p>
 <p>
   Subtracting the uniform component from attention has been proposed before for other reasons: against
-  oversmoothing (<a class="cite" href="#ref-ali2023">Ali, Galanti &amp; Wolf 2023</a>), for signal propagation at initialization (<a class="cite" href="#ref-noci2023">Noci et al. 2023</a>), and in linear attention (ZeroS; <a class="cite" href="#ref-lu2025">Lu et al. 2025</a>). Here it is
-  only a test of the explanation.
+  oversmoothing (<a class="cite" href="#ref-ali2023">Ali, Galanti &amp; Wolf 2023</a>), for signal propagation at initialization (<a class="cite" href="#ref-noci2023">Noci et al. 2023</a>), and in linear attention (ZeroS; <a class="cite" href="#ref-lu2025">Lu et al. 2025</a>).
 </p>
 
 
@@ -1671,14 +1650,11 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 
 <h2>Sparse parity</h2>
 
+
 <p>
-  TLDR: the same handicap shows up under SGD, but Adam narrows it.
-</p>
-<p>
-  Sparse parity requires the product of $k$ particular bits from $n$ (<a class="cite" href="#ref-barak2022">Barak et al. 2022</a>). \eqref{eq:degree-ratio}
-  applies unchanged, but implies something different. For full parity the product has $n$
-  bits in it, so the cost to softmax compounds as the sequence grows. For sparse parity the product has
-  a fixed $k$ bits, so the cost is a fixed power of $n$:
+  For sparse parity (<a class="cite" href="#ref-barak2022">Barak et al. 2022</a>), $k$ is fixed as $n$ grows. Our heuristic
+  \eqref{eq:degree-ratio} therefore predicts a polynomial, rather than super-exponential, gap in the
+  normalized Fourier weight on the target:
 </p>
 \begin{equation}\label{eq:sparse-gap}
   \frac{\text{weight on the target, softmax}}{\text{weight on the target, signed sum}} \;\approx\; n^{-(k-1)} .
@@ -1769,12 +1745,11 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 </figure>
 
 <p>
-  The gap grows sharply with $k$, and at $k = 4$, softmax no longer fits in the budget. With
-  momentum the picture is the same.
+  The gap grows sharply with $k$, and at $k = 4$, softmax no longer fits in the budget. The same holds using momentum
 </p>
 
 <p>
-  It turns out that AdamW (<a class="cite" href="#ref-kingma2015">Kingma &amp; Ba 2015</a>; <a class="cite" href="#ref-loshchilov2019">Loshchilov &amp; Hutter 2019</a>) narrows the gap. We ran both optimizers on a longer sequence, with $k$ relevant bits among 32
+  AdamW (<a class="cite" href="#ref-kingma2015">Kingma &amp; Ba 2015</a>; <a class="cite" href="#ref-loshchilov2019">Loshchilov &amp; Hutter 2019</a>) narrows the gap. We ran both optimizers on a longer sequence, with $k$ relevant bits among 32
   tokens.
 </p>
 
@@ -1789,9 +1764,8 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 </div>
 <p class="tabcap">
   <span class="fignum">Table 1.</span>
-  Sparse parity with $k$ relevant bits among 32 tokens. Each cell gives the seeds that
-  learned out of six, then the median samples over those seeds, at that model’s best learning rate.
-  Budget 5.12M samples. “Learned” is accuracy reaching 0.9.
+  Sparse parity comparison with Adam. Each cell gives the seeds that
+  learned out of six and the median samples over those seeds
 </p>
 
 <p>
@@ -1837,8 +1811,7 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
   <figcaption>
     <span class="fignum">Figure 6.</span>
     Sample complexity vs the number of bits for recurrent architectures.
-    Full parity, plain SGD, three seeds per cell, median over the seeds that learned. A hollow marker
-    indicates at least one seed did not learn.
+    Full parity, plain SGD, three seeds per cell, median over the seeds that learned.
   </figcaption>
 </figure>
 <figure id="fig-la-sparse">
@@ -1870,9 +1843,7 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 </pre>
   <figcaption>
     <span class="fignum">Figure 7.</span>
-    Sample complexity vs sequence length on sparse parity, for $k = 3$ (thick lines)
-    and $k = 2$ (thin lines) evenly spaced relevant bits. Plain SGD, three seeds per cell, median over the seeds. A hollow marker
-    indicates at least one seed did not learn.
+    Sample complexity vs sequence length on sparse parity. Relevant bits are evenly spaced. Plain SGD, three seeds per cell, median over the seeds.
   </figcaption>
   <details class="more">
     <summary>Numbers behind this figure</summary>
@@ -1891,11 +1862,10 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
   </details>
 </figure>
 <p>
-  All three learn. On full parity their cost roughly doubles with each added bit. However, two thing stand out. First, the expressivity literature suggests that widening the spectrum of the state
+  All three variants outperform softmax attention at the same fixed budget. However, two things stand out. First, the expressivity literature suggests that widening the spectrum of the state
   transition is what permits learning parity (<a class="cite" href="#ref-sarrof2024">Sarrof et al. 2024</a>; <a class="cite" href="#ref-grazzi2025">Grazzi et al. 2025</a>). That is not a necessary
   condition here: plain linear attention, and GDN with $\beta_t \in (0, 1)$, learn parity just fine.
-  Second, nothing is learned gradually. There is no staircase (<a class="cite" href="#ref-abbe2022">Abbe et al. 2022</a>; <a class="cite" href="#ref-abbe2023a">Abbe et al. 2023a</a>). The parity coefficient sits near zero for
-  most of training, and then all of it arrives at once:
+  Second, learning occurs at all once. There is no implicit staircase (<a class="cite" href="#ref-abbe2022">Abbe et al. 2022</a>; <a class="cite" href="#ref-abbe2023a">Abbe et al. 2023a</a>). Indeed, the parity coefficient remains near zero for most of training before increasing rapidly:
 </p>
 
 <figure id="fig-coefficients">
@@ -1932,16 +1902,15 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 
 
 <p>
-  We model the plateau as a feedback loop (<a class="cite" href="#ref-saxe2014">Saxe et al. 2014</a>). The readout can only grow along the target if the features
-  carry some of it, and the features only move toward the target if the readout already points there.
-  Hence, the parity coefficient should grow exponentially from even a tiny start. The plateau is
-  the time that takes.
+  Following the intuition of <a class="cite" href="#ref-saxe2014">Saxe et al. (2014)</a>, we study the coupled dynamics of the readout and the
+  features. Linearizing these dynamics during the plateau gives exponential growth in the parity
+  coefficient, from which we can estimate the plateau length.
 </p>
 
 <h3>Near zero, gradient flow is a linear system</h3>
 
 <p>
-  We focus on the readout $a$, and $h = \E[z \chi_S]$, how much of the target the features carry.
+  We focus on the readout $a$ and the target Fourier coefficient of the features, $h = \E[z \chi_S]$.
   Their product is the parity coefficient, $c = a^\top h$. Running gradient flow on the loss
   \eqref{eq:loss-fourier} with learning rate $\eta$, and keeping only the leading terms, gives
 </p>
@@ -1949,9 +1918,8 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
   \dot a = 2\eta\, (h - \Sigma a) , \qquad \dot h = 2\eta\, K a .
 \end{equation}
 <p>
-  The readout is pulled toward $h$, and $h$ is pushed along $K a$. Here $\Sigma$ is the feature
-  covariance from the table of measurements, and $K$ measures how easily the features can move toward
-  the target. This is precisely the tangent kernel (<a class="cite" href="#ref-jacot2018">Jacot et al. 2018</a>) of the features, projected onto the target parity.
+  The readout is pulled toward $h$, and $h$ is pushed along $K a$. $\Sigma$ is the feature
+  covariance from the table of measurements, and $K$ is  the tangent kernel (<a class="cite" href="#ref-jacot2018">Jacot et al. 2018</a>) of the features, projected onto the target parity.
 </p>
 
 <details class="more">
@@ -1979,8 +1947,8 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
   \end{aligned}
   \]
   <p>
-    This is not yet a closed system: $K$ and $\Sigma$ depend on $\theta$, and the last term is not a
-    function of $a$ and $h$. The two assumptions below close it. $K$ is a tangent kernel because
+    This is not yet a closed system because $K$ and $\Sigma$ depend on $\theta$, and the last term is not a
+    function of $a$ and $h$, which the two assumptions below handle. Additionally, $K$ is a tangent kernel because
     $J = \E[\chi_S(x)\, \nabla_\theta z(x)]$, so
   </p>
   \[
@@ -2003,14 +1971,14 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 <h3>The plateau length</h3>
 
 <p>
-  A linear system grows at the rate of its top eigenvalue. Call that rate $\mu$. Both $a$ and $h$ grow
+  The system grows at the rate of its top eigenvalue, $\mu$.<. Both $a$ and $h$ grow
   like $e^{2\eta\mu t}$, so $c$ grows like $e^{4\eta\mu t}$, and the plateau ends after
 </p>
 \begin{equation}\label{eq:plateau}
   T = \frac{\Lambda}{2\eta\, \mu}
 \end{equation}
 <p>
-  steps, where $\Lambda$ is a logarithm of how small $c$ starts. It stays between 3 and 6 in our runs.
+  steps, where $\Lambda$ is a function of $c$ at initialization. It stays between 3 and 6 in our runs.
 </p>
 
 <details class="more">
@@ -2060,8 +2028,8 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 </details>
 
 <p class="key">
-  The plateau lasts $\Lambda / (2\eta\mu)$ steps. Everything about the architecture and the task sits in
-  $\mu$, the top growth rate of the loop at initialization.
+  The plateau lasts $\Lambda / (2\eta\mu)$ steps. We hypothesize that most of the dependence on
+  architecture and task is captured by $\mu$, the top growth rate of the loop at initialization.
 </p>
 
 <h2>Testing the plateau formula</h2>
@@ -2102,9 +2070,9 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 </figure>
 
 <p>
-  We observe that the median prediction is 1.5 times the observed value, and 15 of the 20 runs land within a factor of
+  The median prediction is 1.5 times the observed value, and 15 of the 20 runs land within a factor of
   two. All five misses are over-predictions, the worst by 3.4 times at ten bits. We hypothesize this is
-  Assumption 2 giving out, because a long plateau gives the kernel time to grow.
+  a breakdown of Assumption 2, because a long plateau gives the kernel time to grow.
 </p>
 
 <aside class="caveat">
@@ -2173,8 +2141,7 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
   </table>
   </div>
   <p>
-    We use 0.75. Runs with $\rho_0^2$ above 0.3 are left out because the overlap cannot exceed one, so
-    the law, which is about small starting overlaps, flattens out there. Runs that did not learn are
+    We use 0.75. Runs with $\rho_0^2$ above 0.3 are left out because the overlap cannot exceed one. Runs that did not learn are
     left out because they have no $T$.
   </p>
 </details>
@@ -2184,12 +2151,11 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 
 <p>
   For full parity, the squared overlap shrinks by a fixed factor $r$
-  with every added bit. By \eqref{eq:overlap-law} the plateau then grows by $1 / \sqrt{r}$ per bit,
-  whatever $C_0$ is.
+  with every added bit. By \eqref{eq:overlap-law} the plateau then grows by $1 / \sqrt{r}$ per bit.
 </p>
 
 <details class="more">
-  <summary>Where $r$ comes from</summary>
+  <summary>Deriving the full-parity scaling</summary>
   <p><em>We used Claude for this derivation.</em></p>
   <ol>
     <li>The target is the only parity of degree $n$, so its weight in the features is $M_n$.</li>
@@ -2221,7 +2187,7 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
   Growth of the plateau per added bit on full parity.
 </p>
 
-<h3>Putting everything together</h3>
+<h3>Predicting the critical problem size</h3>
 
 <p>
   We can now predict, from a model at initialization, how many samples a run will need to learn within a given budget: we measure $\rho_0$ and apply \eqref{eq:overlap-law}. A run fits when its plateau is
@@ -2231,7 +2197,7 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
   \rho_0 \;\ge\; \rho_\star := \frac{C_0}{\eta\, T_{\max}} .
 \end{equation}
 <p>
-  The overlap shrinks as $n$ grows, so the threshold becomes a critical size $n_\star$, the largest $n$
+  The threshold also gives a critical size $n_\star$, which in theory, is largest $n$
   that still fits within a given budget.
 </p>
 <p>
@@ -2273,11 +2239,10 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 <p>
   The overlap law \eqref{eq:overlap-law} predicts the plateau length to within a factor of two for 59 of
   the 74 held-out runs, and whether a run learns within the budget for 141 of 146. Four of the five
-  errors are linear attention on full parity at $n = 10$ to $14$, which learned where
-  \eqref{eq:overlap-law} said it would not.
+  errors are linear attention on full parity at $n = 10$ to $14$.
 </p>
 <p>
-  We can roughly obtain scalings for $n_\star$. We were not able to run a finer-grained analysis due to
+  We can obtain rough scalings for $n_\star$, though were not able to run a finer-grained analysis due to
   time.
 </p>
 
@@ -2319,19 +2284,18 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
   </p>
 </details>
 
-<h3>Plugging softmax back in</h3>
+<h3>Predicting the softmax gap</h3>
 
 <p>
-  Can the same reasoning explain the gap between the softmax and softmax-less transformers in Figure 1? We cannot use
-  the overlap law, which was fitted on linear attention and GDN only. What we did measure for the
-  transformers is the gradient signal, and it is built from the same kernel $K$ that sets $\mu$:
+  The overlap law was fitted only on linear attention and GDN. For the transformers, we instead use
+  the gradient signal $G_S$, which depends on the same kernel $K$ that determines $\mu$:
 </p>
 \begin{equation}\label{eq:gs}
   G_S = \|h\|^2 + a^\top K a .
 \end{equation}
 <p>
   If we assume $\mu \propto \sqrt{G_S}$, the plateau length \eqref{eq:plateau} gives the growth in cost
-  between two sizes with no constants left:
+  between two sizes, independent of the proportionality constant:
 </p>
 \begin{equation}\label{eq:plug}
   \frac{T(n+2)}{T(n)} = \frac{\mu(n)}{\mu(n+2)} = \sqrt{\frac{G_S(n)}{G_S(n+2)}} .
@@ -2372,11 +2336,11 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 </p>
 
 <p>
-  The separation in Figure 1 is about what the starting signals say it should be.
+  In all three cases the predicted growth is within a factor of 1.5 of the observed growth.
 </p>
 
 <aside class="caveat">
-  <b>Not rigorous.</b> This is a consistency check, not a prediction. The transformer runs use AdamW,
+  <b>Not rigorous.</b> This is a sanity check, not a prediction. The transformer runs use AdamW,
   $\mu \propto \sqrt{G_S}$ is an assumption we have not tested, and Assumption 3 fails for the
   transformers.
 </aside>
@@ -2390,8 +2354,8 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
     on at most 5.12M samples. “Does not learn” always means “not within this budget”. While we swept many budgets, we cannot confirm with certainty these results will always generalize. 
   </li>
   <li>
-    The plateau analysis leans on strong assumptions. The frozen kernel (Assumption 2) gives out
-    on long plateaus, the small readout (Assumption 3) fails for the transformers, and
+    The plateau analysis relies on several unverified approximations. The frozen-kernel approximation
+    (Assumption 2) appears less accurate on longer plateaus, the small readout (Assumption 3) fails for the transformers, and
     $\mu \propto \rho_0$ and $\mu \propto \sqrt{G_S}$ are assumed, not derived. The overlap law has a
     fitted constant, and its held-out test splits by task but shares architectures and seeds.
   </li>
@@ -2415,12 +2379,14 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 </ul>
 <p><b>Beyond.</b></p>
 <ul>
-  <li>At scale, much of this intuition probably no longer holds. one can probably use a hybrid model and everything will probably work</li>
+  <li>At scale, much of this intuition probably no longer holds. One can probably use a hybrid model and everything will probably work.</li>
   <li>
     Can we mechanistically determine what softmax attention buys, and what the signed-sum behavior buys,
     in terms of capabilities? Our intuition says recall hinges on softmax.
   </li>
-  <li>Can we obtain similar results for length generalization?</li>
+  <li>Can we obtain similar results for length generalization? We initially explored how the representations arrived at through gradient descent contrasted with the expressivity literature. While softmax attention needs a staircase to learn the length-generalizing solution, recurrent variants do not. However, do not learn to multiply the hidden state by the current bit either unless $\beta \in (0, 2)$. However, they still converge to length-generalizing solutions by learning to "count" bits and combine them in the last layer specifically. The math got pretty  challenging here, so we chose not to pursue this route. 
+
+</li>
 </ul>
 
 
