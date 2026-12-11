@@ -1,0 +1,2988 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <script>
+      (function() {
+        // Capture host references before any artifact code runs: Window.parent
+        // is [Replaceable] (a top-level `var parent` in artifact code would
+        // replace the accessor with a data property), and a top-level
+        // `const crypto` would shadow the global — either would otherwise
+        // silently break the bridge for artifacts that worked before.
+        const realParent = window.parent;
+        const downloadTarget = '/';
+        const cryptoObj = window.crypto;
+        const RealURL = URL;
+        const realDecodeURIComponent = decodeURIComponent;
+        const RealTextEncoder = TextEncoder;
+        const realAtob = atob;
+        const realHistory = window.history;
+        const RealHashChangeEvent = window.HashChangeEvent;
+        const realDispatchEvent = window.dispatchEvent.bind(window);
+        // html-to-image is only used by takeScreenshot: fetched on first use, not as a
+        // parser-blocking tag. Native fetch, captured before the proxy override below.
+        const realFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
+        const HTML_TO_IMAGE_SRC = "https://cdnjs.cloudflare.com/ajax/libs/html-to-image/1.11.13/html-to-image.min.js";
+        const HTML_TO_IMAGE_INTEGRITY = "sha512-iZ2ORl595Wx6miw+GuadDet4WQbdSWS3JLMoNfY8cRGoEFy6oT3G9IbcrBeL6AfkgpA51ETt/faX6yLV+/gFJg==";
+        let htmlToImageLoad = null;
+        const loadHtmlToImage = () => {
+          if (!htmlToImageLoad) {
+            htmlToImageLoad = (realFetch
+              ? realFetch(HTML_TO_IMAGE_SRC, { integrity: HTML_TO_IMAGE_INTEGRITY, credentials: 'omit', referrerPolicy: 'no-referrer' })
+              : Promise.reject(new Error('fetch unavailable'))
+            )
+              .then((res) => {
+                if (!res.ok) throw new Error('html-to-image failed to load (' + res.status + ')');
+                return res.text();
+              })
+              .then((source) => {
+                // UMD bundle: hide the artifact's AMD/CommonJS globals so it takes the
+                // window-global branch; inline script text runs synchronously on insert.
+                const hidden = ['define', 'module', 'exports'].map((k) => {
+                  const entry = { k, own: Object.prototype.hasOwnProperty.call(window, k), v: window[k] };
+                  try { window[k] = undefined; } catch (e) {}
+                  return entry;
+                });
+                try {
+                  const el = document.createElement('script');
+                  el.text = source;
+                  (document.head || document.documentElement).appendChild(el);
+                } finally {
+                  hidden.forEach(({ k, own, v }) => {
+                    try { if (own) { window[k] = v; } else { delete window[k]; } } catch (e) {}
+                  });
+                }
+                if (!window.htmlToImage) throw new Error('html-to-image unavailable after load');
+                return window.htmlToImage;
+              });
+            // A failed load may be transient; let the next screenshot retry.
+            htmlToImageLoad.catch(() => { htmlToImageLoad = null; });
+          }
+          return htmlToImageLoad;
+        };
+        // crypto.randomUUID exists only in Secure Contexts; fall back to a
+        // unique non-crypto id elsewhere (http://LAN-IP dev flows) —
+        // uniqueness is what the bridge needs, unpredictability is
+        // defense-in-depth on top of the source guards.
+        const newRequestId =
+          cryptoObj && typeof cryptoObj.randomUUID === "function"
+            ? function () { return cryptoObj.randomUUID(); }
+            : function () { return Date.now() + "-" + Math.random(); };
+
+        // Bridge request ids are crypto-random (not sequential) so they
+        // cannot be predicted by other frames in the tab.
+        let callbacksMap = new Map();
+        let streamControllers = new Map();
+        
+        window.claude = {
+          complete: (prompt) => {
+            return new Promise((resolve, reject) => {
+              const id = newRequestId();
+              callbacksMap.set(id, { resolve, reject });
+              realParent.postMessage({ type: 'claudeComplete', id, prompt }, '*');
+            });
+          }
+        };
+
+        // storage.get and .list calls not yet answered, read by the parent at this frame's 'load' (an answer may restyle the page); counted
+        // here, not there, because WebKit can run this frame's 'load' in the parent before a message posted while parsing has arrived.
+        let storageReadsOut = 0;
+        try { Object.defineProperty(window, '__storageReadsOut', { configurable: true, get: () => storageReadsOut }); } catch (e) {}
+        window.storage = {
+          get: (key, shared = false) => {
+            return new Promise((resolve, reject) => {
+              const id = newRequestId();
+              callbacksMap.set(id, { resolve, reject });
+              realParent.postMessage({ type: 'storageGet', id, key, shared }, '*');
+              storageReadsOut += 1;
+            });
+          },
+          set: (key, value, shared = false) => {
+            return new Promise((resolve, reject) => {
+              const id = newRequestId();
+              callbacksMap.set(id, { resolve, reject });
+              realParent.postMessage({ type: 'storageSet', id, key, value, shared }, '*');
+            });
+          },
+          delete: (key, shared = false) => {
+            return new Promise((resolve, reject) => {
+              const id = newRequestId();
+              callbacksMap.set(id, { resolve, reject });
+              realParent.postMessage({ type: 'storageDelete', id, key, shared }, '*');
+            });
+          },
+          list: (prefix, shared = false) => {
+            return new Promise((resolve, reject) => {
+              const id = newRequestId();
+              callbacksMap.set(id, { resolve, reject });
+              realParent.postMessage({ type: 'storageList', id, prefix, shared }, '*');
+              storageReadsOut += 1;
+            });
+          }
+        };
+
+        // Same as installObjectUrlProxy in @ant/chat's sandboxObjectUrlProxy.ts, which gives the reasons; change both together.
+        const blobsByUrl = new Map();
+        const realCreateObjectURL = URL.createObjectURL;
+        const realRevokeObjectURL = URL.revokeObjectURL;
+        const hasNoOrigin = window.origin === "null";
+        URL.createObjectURL = (blob) => {
+          const type = String(blob?.type);
+          const url = !hasNoOrigin && /^image[/](png|jpe?g|gif|webp|avif|bmp|hei[cf])$/.test(type)
+            ? realCreateObjectURL(blob.slice(0, blob.size, type))
+            : `blob-request://blob-${Date.now()}-${Math.random()}`;
+          blobsByUrl.set(url, blob);
+          return url;
+        };
+        URL.revokeObjectURL = (url) => {
+          setTimeout(() => blobsByUrl.delete(url));
+          realRevokeObjectURL(url);
+        };
+
+        // Override global fetch with streaming support
+        window.fetch = (url, init = {}) => {
+          return new Promise((resolve, reject) => {
+            const id = newRequestId();
+            const channelId = `fetch-${id}-${Date.now()}`;
+            
+            callbacksMap.set(id, { 
+              resolve: (response) => {
+                // Null-body statuses: Response(stream, {status: 204}) throws
+                // per the Fetch spec, which would escape this resolver and
+                // hang the artifact's await forever.
+                if (response.status === 204 || response.status === 205 || response.status === 304) {
+                  try {
+                    resolve(new Response(null, {
+                      status: response.status,
+                      statusText: response.statusText,
+                      headers: response.headers
+                    }));
+                  } catch (err) {
+                    // Invalid statusText/header bytes can throw here too.
+                    reject(new TypeError(
+                      'Bridge fetch: unconstructable response (status ' + response.status + ')'
+                    ));
+                  }
+                  return;
+                }
+                // Create a ReadableStream for the response body
+                const stream = new ReadableStream({
+                  start(controller) {
+                    streamControllers.set(channelId, controller);
+                  },
+                  cancel() {
+                    streamControllers.delete(channelId);
+                  }
+                });
+                
+                // Create and return the Response with the stream. Response()
+                // requires status in [200, 599]; an opaque/no-cors fetch
+                // forwards status 0, which would throw here and escape the
+                // resolver, hanging the artifact's await. Surface it as a
+                // network-error-shaped rejection instead.
+                try {
+                  resolve(new Response(stream, {
+                    status: response.status,
+                    statusText: response.statusText,
+                    headers: response.headers
+                  }));
+                } catch (err) {
+                  streamControllers.delete(channelId);
+                  reject(new TypeError(
+                    'Bridge fetch: unconstructable response (status ' + response.status + ')'
+                  ));
+                }
+              },
+              reject,
+              channelId
+            });
+            
+            realParent.postMessage({
+              type: 'proxyFetch',
+              id,
+              url,
+              init,
+              channelId
+            }, '*');
+          });
+        };
+
+        window.addEventListener('message', async (event) => {
+          // Only the embedding parent may drive the bridge — sibling and
+          // nested frames can also postMessage into this window.
+          if (event.source !== realParent) return;
+          if (event.data.type === 'takeScreenshot') {
+            // Echo the request's nonce so the requester can correlate the
+            // reply to ITS request — a reply without the expected nonce
+            // (e.g. from a stale pre-remount artifact) is ignored upstream.
+            const screenshotNonce = event.data.nonce;
+            const rootElement = document.getElementById('artifacts-component-root-html');
+            if (!rootElement) {
+              realParent.postMessage({
+                type: 'screenshotError',
+                nonce: screenshotNonce,
+                error: new Error('Root element not found'),
+              }, '*');
+              return;
+            }
+            // Catch CDN load failures and toPng errors so the parent always
+            // gets a response instead of hanging forever.
+            try {
+              const htmlToImage = await loadHtmlToImage();
+              // Draws only the top, 630/1200 of the width tall, as the link preview is 1200x630. `height` also shortens html-to-image's copy of the root and
+              // what its % min- and max-height resolve against, which moves centred content; `style` undoes that. Keep in step with app/page.tsx.
+              const previewHeight = Math.ceil((rootElement.offsetWidth * 630) / 1200);
+              const screenshot = await htmlToImage.toPng(rootElement, {
+                ...(rootElement.offsetHeight > previewHeight && {
+                  height: previewHeight,
+                  style: { height: window.getComputedStyle(rootElement).height, minHeight: '0', maxHeight: 'none' },
+                }),
+                imagePlaceholder:
+                  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAAXNSR0IArs4c6QAAAA1JREFUGFdjePDgwX8ACOQDoNsk0PMAAAAASUVORK5CYII=",
+              });
+              realParent.postMessage({
+                type: 'screenshotData',
+                nonce: screenshotNonce,
+                data: screenshot,
+              }, '*');
+            } catch (err) {
+              realParent.postMessage({
+                type: 'screenshotError',
+                nonce: screenshotNonce,
+                error: err instanceof Error ? err : new Error(String(err)),
+              }, '*');
+            }
+          } else if (event.data.type === 'claudeComplete') {
+            const callback = callbacksMap.get(event.data.id);
+            if (!callback) return;
+            if (event.data.error) {
+              callback.reject(new Error(event.data.error));
+            } else {
+              callback.resolve(event.data.completion);
+            }
+            callbacksMap.delete(event.data.id);
+          } else if (event.data.type === 'proxyFetchResponse') {
+            const callback = callbacksMap.get(event.data.id);
+            if (!callback) return;
+            if (event.data.error) {
+              callback.reject(new Error(event.data.error));
+              callbacksMap.delete(event.data.id);
+            } else {
+              // Initial response with headers, status, etc.
+              callback.resolve({
+                status: event.data.status,
+                statusText: event.data.statusText,
+                headers: event.data.headers
+              });
+              // Don't delete the callback yet if streaming
+              if (!event.data.body) {
+                callbacksMap.delete(event.data.id);
+              }
+            }
+          } else if (event.data.type === 'proxyFetchStream') {
+            // Handle streaming data chunks
+            const controller = streamControllers.get(event.data.channelId);
+            if (controller) {
+              if (event.data.error) {
+                controller.error(new Error(event.data.error));
+                streamControllers.delete(event.data.channelId);
+              } else if (event.data.done) {
+                controller.close();
+                streamControllers.delete(event.data.channelId);
+                // Clean up the callback
+                const callback = Array.from(callbacksMap.entries()).find(
+                  ([_, value]) => value.channelId === event.data.channelId
+                );
+                if (callback) {
+                  callbacksMap.delete(callback[0]);
+                }
+              } else if (event.data.chunk) {
+                controller.enqueue(new Uint8Array(event.data.chunk));
+              }
+            }
+          } else if (event.data.type === 'storageGet') {
+            const callback = callbacksMap.get(event.data.id);
+            if (!callback) return;
+            storageReadsOut -= 1;
+            if (event.data.error) {
+              callback.reject(Object.assign(new Error(event.data.error), { code: event.data.code }));
+            } else {
+              callback.resolve(event.data.result);
+            }
+            callbacksMap.delete(event.data.id);
+          } else if (event.data.type === 'storageSet') {
+            const callback = callbacksMap.get(event.data.id);
+            if (!callback) return;
+            if (event.data.error) {
+              callback.reject(new Error(event.data.error));
+            } else {
+              callback.resolve(event.data.result);
+            }
+            callbacksMap.delete(event.data.id);
+          } else if (event.data.type === 'storageDelete') {
+            const callback = callbacksMap.get(event.data.id);
+            if (!callback) return;
+            if (event.data.error) {
+              callback.reject(new Error(event.data.error));
+            } else {
+              callback.resolve(event.data.result);
+            }
+            callbacksMap.delete(event.data.id);
+          } else if (event.data.type === 'storageList') {
+            const callback = callbacksMap.get(event.data.id);
+            if (!callback) return;
+            storageReadsOut -= 1;
+            if (event.data.error) {
+              callback.reject(new Error(event.data.error));
+            } else {
+              callback.resolve(event.data.result);
+            }
+            callbacksMap.delete(event.data.id);
+          }
+        });
+
+        // An SVG <a> exposes href as an SVGAnimatedString; its baseVal is the attribute
+        // as written, so resolve it against the base URL as the browser does for an HTML <a>.
+        const resolvedHref = (linkEl) => {
+          if (typeof linkEl.href === "string") return linkEl.href;
+          const written = linkEl.href?.baseVal;
+          // A same-document SVG link, such as one that begins an animation, stays with the browser.
+          if (!written || written.trim().startsWith("#")) return "";
+          try {
+            return new RealURL(written, linkEl.baseURI).href;
+          } catch (error) {
+            return written;
+          }
+        };
+
+        // This frame's URL is about:srcdoc, so the browser resolves "#id" against the renderer
+        // page and would load that page in the frame instead of scrolling.
+        const sameDocumentFragment = (linkEl) => {
+          const written = linkEl.getAttribute("href")?.trim();
+          if (!written?.startsWith("#") || document.querySelector("base[href]")) return null;
+          return written.slice(1);
+        };
+
+        // Same as focusFragmentTarget in app/page.tsx; change both together.
+        const focusFragmentTarget = (target, focusVisible) => {
+          if (!document.hasFocus() || target === document.body) return;
+          target.focus({ preventScroll: true, focusVisible });
+          if (document.activeElement === target || target.hasAttribute("tabindex")) return;
+          const takeBack = () => {
+            if (document.activeElement === target) return;
+            target.removeAttribute("tabindex");
+            target.removeEventListener("blur", takeBack);
+          };
+          target.setAttribute("tabindex", "-1");
+          target.addEventListener("blur", takeBack);
+          target.focus({ preventScroll: true, focusVisible });
+          takeBack();
+        };
+
+        // Not location.replace: a navigation also scrolls and moves focus. replaceState fires no hashchange, so the page is told here.
+        const moveAddress = (fragment) => {
+          const oldURL = window.location.href;
+          const newURL = new RealURL("#" + fragment, oldURL).href;
+          if (newURL === oldURL) return;
+          try {
+            realHistory.replaceState(realHistory.state, "", newURL);
+          } catch (error) {
+            // Safari and Firefox throw when it is called too often.
+            return;
+          }
+          setTimeout(() => realDispatchEvent(new RealHashChangeEvent("hashchange", { oldURL, newURL })));
+        };
+
+        const scrollToFragment = (fragment, linkEl) => {
+          let decoded = fragment;
+          try {
+            decoded = realDecodeURIComponent(fragment);
+          } catch (error) {}
+          let target = document.getElementById(fragment) ?? document.getElementById(decoded);
+          for (const named of target ? [] : document.getElementsByName(decoded)) {
+            if (named.localName === "a") {
+              target = named;
+              break;
+            }
+          }
+          if (target) {
+            target.scrollIntoView();
+            focusFragmentTarget(target, linkEl.matches(":focus-visible"));
+          } else if (decoded.toLowerCase() === "top") {
+            window.scrollTo(0, 0);
+          } else {
+            return false;
+          }
+          return true;
+        };
+
+        // Same decoder as dataUrlFile in app/page.tsx; change both together.
+        const hexPair = /^[0-9a-f]{2}$/i;
+        const dataUrlFile = (href) => {
+          const hash = href.indexOf("#");
+          const url = hash === -1 ? href : href.slice(0, hash);
+          const comma = url.indexOf(",");
+          if (comma === -1) return null;
+          const header = url.slice(0, comma);
+          const payload = url.slice(comma + 1);
+          const mimeMatch = header.match(/data:([^;]+)/);
+          const mimeType = mimeMatch ? mimeMatch[1] : "application/octet-stream";
+          const declaredBase64 = header
+            .split(";")
+            .slice(1)
+            .some((param) => param.trim().toLowerCase() === "base64");
+          const type = mimeMatch ? mimeMatch[1].trim().toLowerCase() : "";
+          const binaryType = type !== "" && !type.startsWith("text/");
+          if (declaredBase64 || (binaryType && !payload.includes("%"))) {
+            let binary = null;
+            try {
+              binary = realAtob(
+                payload.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16))),
+              );
+            } catch (error) {
+              if (declaredBase64) return null;
+            }
+            if (binary !== null) {
+              const bytes = new Uint8Array(binary.length);
+              for (let i = 0; i < binary.length; i++) {
+                bytes[i] = binary.charCodeAt(i);
+              }
+              return { mimeType, data: bytes.buffer };
+            }
+          }
+          const input = new RealTextEncoder().encode(payload);
+          const bytes = new Uint8Array(input.length);
+          let length = 0;
+          for (let i = 0; i < input.length; i++) {
+            if (input[i] === 0x25 && i + 2 < input.length) {
+              const pair = String.fromCharCode(input[i + 1], input[i + 2]);
+              if (hexPair.test(pair)) {
+                bytes[length++] = parseInt(pair, 16);
+                i += 2;
+                continue;
+              }
+            }
+            bytes[length++] = input[i];
+          }
+          return { mimeType, data: bytes.slice(0, length).buffer };
+        };
+
+        const onLinkClick = (event) => {
+          // Not instanceof Element: an artifact's own top-level class Element shadows the global.
+          if (typeof event.target?.closest !== "function") return;
+    
+          const linkEl = event.target.closest("a, area[href]");
+          const href = linkEl && resolvedHref(linkEl);
+          if (!href) return;
+
+          const fragment = sameDocumentFragment(linkEl);
+          if (fragment !== null) {
+            const handledByArtifact = event.defaultPrevented;
+            event.preventDefault();
+            if (handledByArtifact || fragment === "") return;
+            // Not for a script's click while the person is in the chat: the page may take the keyboard when its address changes.
+            if (false && (event.isTrusted || document.hasFocus())) moveAddress(fragment);
+            if (scrollToFragment(fragment, linkEl)) return;
+            // A fragment that names nothing in the artifact may name something in the host,
+            // such as a project thread. The artifact's own listeners still see the click.
+            realParent.postMessage({ type: 'openExternal', href }, '*');
+            return;
+          }
+          const filename = linkEl.getAttribute("download") ?? "";
+    
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          followLink(href, filename);
+        };
+
+        const followLink = (href, filename) => {
+          if (/^blob(-request)?:/.test(href)) {
+            const blob = blobsByUrl.get(href);
+            if (!blob) return;
+            void blob.arrayBuffer().then((data) => {
+              realParent.postMessage({
+                type: "downloadFile",
+                filename,
+                data,
+                mimeType: blob.type || "application/octet-stream",
+              }, downloadTarget);
+            });
+          } else if (href.startsWith("data:")) {
+            const file = dataUrlFile(href);
+            if (!file) return;
+            realParent.postMessage({
+              type: "downloadFile",
+              filename,
+              data: file.data,
+              mimeType: file.mimeType,
+            }, downloadTarget);
+          } else {
+            let linkUrl;
+            try {
+              linkUrl = new URL(href);
+            } catch (error) {
+              return;
+            }
+    
+            if (linkUrl.hostname === window.location.hostname) return;
+      
+            realParent.postMessage({
+              type: 'openExternal',
+              href,
+            }, '*');
+          }
+        };
+        window.addEventListener('click', onLinkClick);
+
+        // HACK: a click on an <a download> or blob: link that is not in the document, or a dispatched click that does not bubble, never reaches the window
+        // listener, so the link gets a listener of its own while its click() or dispatchEvent() runs, after the artifact's. Change with app/page.tsx.
+        const RealAnchor = window.HTMLAnchorElement;
+        const RealMouseEvent = window.MouseEvent;
+        const anchorProto = RealAnchor?.prototype;
+        const superProto = anchorProto && Object.getPrototypeOf(anchorProto);
+        if (typeof RealAnchor === 'function' && typeof RealMouseEvent === 'function' && typeof superProto?.click === 'function' && typeof superProto?.dispatchEvent === 'function') {
+          const onMissedClick = (event) => {
+            if (!event.defaultPrevented) onLinkClick(event);
+          };
+          // A click that the artifact stops on its way up, or one in a shadow root, is missed too, and the browser drops that download without a word.
+          // An input, label or summary inside the link takes the click. The wait lets the artifact cancel it first.
+          window.addEventListener('click', (event) => {
+            const pressed = event.composedPath().find((el) => ['a', 'input', 'label', 'summary'].includes(el.localName));
+            if (pressed instanceof RealAnchor && !pressed.isContentEditable && event instanceof RealMouseEvent && event.cancelable) setTimeout(() => {
+              if (!event.defaultPrevented && pressed.matches('[download][href^="blob:"]')) followLink(pressed.href, pressed.download);
+            });
+          }, true);
+          // Links whose click() or dispatchEvent() is running, so a call made during it leaves the outer call's listener in place.
+          const listening = new WeakSet();
+          const callHearingMissed = (anchor, bubbles, call) => {
+            if (!(anchor instanceof RealAnchor) || !anchor.matches('[download], [href^="blob:"]') || (anchor.isConnected && bubbles) || listening.has(anchor)) {
+              return call();
+            }
+            listening.add(anchor);
+            anchor.addEventListener('click', onMissedClick);
+            try {
+              return call();
+            } finally {
+              listening.delete(anchor);
+              anchor.removeEventListener('click', onMissedClick);
+            }
+          };
+          anchorProto.click = function () {
+            return callHearingMissed(this, true, () => superProto.click.call(this));
+          };
+          anchorProto.dispatchEvent = function (event) {
+            const call = () => superProto.dispatchEvent.call(this, event);
+            return event instanceof RealMouseEvent && event.type === 'click' ? callHearingMissed(this, event.bubbles, call) : call();
+          };
+        }
+
+        const originalOpen = window.open;
+        window.open = function (url) {
+          realParent.postMessage({
+            type: "openExternal",
+            href: url,
+          }, "*");
+        };
+
+        window.addEventListener('error', (event) => {
+          realParent.postMessage({ type: 'console', message: 'Uncaught Error: ' + event.message }, '*');
+        });
+        const { failedLoadText, forwardConsole } = (() => {
+          function failedLoadText(r){try{const t=r;if(t.isTrusted!==!0||t.type!=="error")return;const e=t.target,i=e.complete===!1||e.naturalWidth>0||e.error===null;if(e.nodeType!==1||i)return;const n=e.currentSrc!==e.src&&e.currentSrc||e.getAttribute("src")||e.getAttribute("href");return n?`Couldn\u2019t load ${n.length>200?n.slice(0,100)+"\u2026"+n.slice(-100):n}`:void 0}catch{return}}function forwardConsole(r,t){const e=String,i=o=>{try{return failedLoadText(o)??e(o??"")}catch{return"[object Object]"}},n=[["log",""],["error","Error: "],["warn","Warning: "]];for(const[o,s]of n){const u=r[o];r[o]=(...c)=>{u.apply(r,c),t(s+c.map(i).join(" "))}}}
+          return { failedLoadText, forwardConsole };
+        })();
+        // Only for a page that still shows nothing a second later: one that draws usually works on after a refused sound or a failed side call.
+        // A frame hidden behind the code view has no height, so a full-window canvas there would read as empty.
+        window.addEventListener('unhandledrejection', (event) => {
+          // Read now: within the second, the page can point the same element at another file.
+          const failedLoad = failedLoadText(event.reason);
+          setTimeout(() => {
+            if (event.defaultPrevented || document.readyState === 'loading' || !window.innerHeight) return;
+            for (const el of document.querySelectorAll('body *')) {
+              if (el.getBoundingClientRect().height > 0) return;
+            }
+            if (document.body?.innerText.trim()) return;
+            realParent.postMessage({ type: 'console', message: 'Uncaught Error: ' + (event.reason?.message || failedLoad || event.reason) }, '*');
+          }, 1000);
+        });
+
+        try {
+          (() => {
+            const u=URL;function guardAgainstLeaving(t,d,g){const{navigation:n}=t;if(t===t.top||!(n instanceof t.EventTarget&&"currentEntry"in n))return()=>{};const{document:o,navigator:s}=t,i="userAgentData"in s,v=i?/^about:/:/^(?!https?:|data:|blob:)/,c=a=>{const{canIntercept:f,destination:l,downloadRequest:h}=a;if(a.defaultPrevented||!a.cancelable||f||h!==null||v.test(l.url)||(a.preventDefault(),!o.hasFocus()||!i&&o.activeElement?.matches(":read-write")))return;const e=new u(l.url),r=new u(o.baseURI);e.protocol==="blob:"||e.origin!==r.origin?s.userActivation?.isActive!==!1&&d(e.href):i&&e.hash&&e.pathname+e.search===r.pathname+r.search&&g?.(e.hash.slice(1))};return n.addEventListener("navigate",c),()=>n.removeEventListener("navigate",c)}
+            guardAgainstLeaving(window, (href) => followLink(href, ""), (fragment) => {
+              if (false) moveAddress(fragment);
+              scrollToFragment(fragment, document.activeElement ?? document.documentElement);
+            });
+          })();
+        } catch (e) {}
+
+        try {
+          if (false) (() => {
+            const U=/^(text|search|url|tel|email|password|number|date|month|week|time|datetime-local)$/;function sendSubmitEvents(o){const{document:d,SubmitEvent:w}=o,{apply:x,get:m,getPrototypeOf:A}=Reflect,{stringify:K}=JSON,{max:D}=Math,I=String,r=o.HTMLFormElement.prototype,C=o.Document.prototype,L=m(r,"requestSubmit");let M=!L;const u=d.createElement("form");if(u.addEventListener("submit",t=>{M=!0,t.preventDefault(),t.stopPropagation()}),d.documentElement.append(u),u.requestSubmit?.(),u.remove(),M)return;const v=o.setTimeout.bind(o),R=o.clearTimeout.bind(o),c=(t,e)=>m(r,e,t),p=new WeakSet,k=t=>/^(submit|image)$/.test(t.type),E=(t,e)=>{if(p.has(t)||!c(t,"isConnected"))return;const n=C.hasFocus.call(d)?"reportValidity":"checkValidity";p.add(t);const s=(c(t,"noValidate")||e?.formNoValidate||r[n].call(t))&&r.dispatchEvent.call(t,new w("submit",{bubbles:!0,cancelable:!0,submitter:e}));p.delete(t),s&&(e?.formMethod||c(t,"method"))==="dialog"&&r.closest.call(t,"dialog")?.close(e?.getAttribute("value")??void 0)},f=t=>t.composedPath().find(e=>e.tagName==="BUTTON"||e.tagName==="INPUT");let T=0,H=0;const S=t=>{T+=t.filter(({target:e,attributeName:n,oldValue:s})=>!n||r.getAttribute.call(e,n)!==s).length},b=new o.MutationObserver(S),g=t=>{S(b.takeRecords());const e=[...c(t,"elements")];return K([T,e.map(n=>[n.checked,I(n.value)])])},N=(t,e)=>{for(const n of[d,t.getRootNode()])b.observe(n,{subtree:!0,childList:!0,attributeOldValue:!0,characterData:!0});return R(H),H=v(()=>b.disconnect(),1e3),g(e)},h=()=>{T++};let y;const O=t=>{const e=f(t);y=t.type==="keydown"&&t.key==="Enter"&&e?.form?N(e,e.form):void 0},F=new WeakMap,V=t=>{const e=f(t);if(e?.form){const n=N(e,e.form);F.set(e,t.isTrusted&&!t.detail&&y||n)}},P=new WeakSet,B=o.EventTarget.prototype,_=Object.freeze({__proto__:null,apply(t,e,n){x(t,e,n),e&&n[0]==="click"&&P.add(e)}});B.addEventListener=new Proxy(m(B,"addEventListener"),_);const q=(t,e)=>{const n=t.composedPath(),s=D(n.indexOf(e.form),n.indexOf(e)+1),l=e.hasAttribute("type");return n.slice(0,s).some(i=>i.onclick||!l&&P.has(i))},W=Object.entries({click:V,copy:h,DOMActivate:t=>{const e=f(t);t.isTrusted&&e?.form&&k(e)&&!e.matches(":disabled")&&!q(t,e)&&g(e.form)===F.get(e)&&E(e.form,e)},keydown:O,keypress:t=>{const e=t.composedPath()[0],{form:n}=e,s=a=>a.tagName==="INPUT"&&U.test(a.type);if(!t.isTrusted||t.key!=="Enter"||!n||!s(e))return;const l=e.getRootNode(),i=[...c(n,"elements"),...A(l).querySelectorAll.call(l,"input[type=image]")].filter(a=>a.form===n);if(i.filter(s).length===1&&!i.some(k)){const a=y;v(()=>{!t.defaultPrevented&&g(n)===a&&E(n,null)})}},keyup:O,focusin:h,submit:h});for(const[t,e]of W)o.addEventListener(t,e,!0);r.requestSubmit=function(t){L.call(this,t),E(this,t??null)}}
+            sendSubmitEvents(window);
+          })();
+        } catch (e) {}
+
+        try {
+          (() => {
+            const m=1e3,b=Reflect.apply;function lacksWebgl(e,l=Object.getOwnPropertyDescriptor(e.HTMLCanvasElement.prototype,"getContext")?.value){if(typeof e.WebGLRenderingContext!="function")return!0;if(typeof l!="function")return!1;const u=e.document.createElement("canvas"),o=b(l,u,["webgl"])??b(l,u,["experimental-webgl"]);return o instanceof e.WebGLRenderingContext&&o.getExtension("WEBGL_lose_context")?.loseContext(),o===null}function watchWebgl(e,l){const u=e.setTimeout.bind(e),o=e.HTMLCanvasElement.prototype,i=Object.getOwnPropertyDescriptor(o,"getContext"),f=i?.value;if(!i||typeof f!="function")return()=>{};let s=!1,d=!1,p=!1,c=null;const g=new WeakSet,h=new WeakSet,C=t=>{const{width:n,height:r}=t.getBoundingClientRect();return t.isConnected&&t.ownerDocument===e.document&&n>0&&r>0},a=()=>{d||(d=p)},L=(t,n,r)=>{if(n!=="webgl"&&n!=="webgl2"&&n!=="experimental-webgl"){r&&h.add(t);return}if(r){c=!0;return}s||g.has(t)||(c??(c=!lacksWebgl(e,f)),!c&&(g.add(t),e.addEventListener("error",a),e.addEventListener("unhandledrejection",a),p=!0,u(()=>{p=!1},0),u(()=>{!s&&!h.has(t)&&(d||C(t))&&(s=!0,l())},1e3)))};return Object.defineProperty(o,"getContext",{...i,value:function(...n){const r=b(f,this,n);try{L(this,n[0],r!==null)}catch{}return r}}),()=>{s=!0,e.removeEventListener("error",a),e.removeEventListener("unhandledrejection",a),Object.defineProperty(o,"getContext",i)}}
+            watchWebgl(window, () => realParent.postMessage({ type: 'webglUnavailable' }, '*'));
+          })();
+        } catch (e) {}
+
+        try {
+          (() => {
+            const H=Reflect.apply,x=/^(pointer|mouse)(down|up)$|^touch(start|end)$|^click$/,R=500;function gateFocus(t,M){const o=t.document,a=o.hasFocus.bind(o),m=t.setTimeout.bind(t),g=t.queueMicrotask.bind(t),y=t.performance.now.bind(t.performance),L=t.Element;let l=null,i={},E=null,f=!1,d=!1,p=0;const r=(e,n)=>{const s=e,b=s[n];return s[n]=function(...v){const k=t.event;if(a()||y()<p||k?.isTrusted&&x.test(k.type)){H(b,this,v);return}E=o.activeElement,this instanceof L?(this===l||!f)&&(i={...this===l&&i,[n]:v},l=this,f=!0,g(()=>f=!1)):l??(l=o.body),d||(d=!0,M())},()=>{s[n]=b}},S=[r(t,"focus"),r(t.HTMLElement.prototype,"focus"),r(t.SVGElement.prototype,"focus"),r(t.HTMLInputElement.prototype,"select"),r(t.HTMLTextAreaElement.prototype,"select")];let u=null;const T=()=>{const e=u;if(u=null,!a())return;const n=l,s=i;l=null,i={},(o.activeElement===o.body||e===null&&o.activeElement===E)&&o.getSelection()?.isCollapsed!==!1&&(e===null||e==="mouse")&&(n?.localName==="iframe"&&n.blur(),n?.focus({...s.focus?.[0],...e!==null&&{preventScroll:!0}}),s.select&&n?.select())},h=new AbortController,c=(e,n,s=!1)=>t.addEventListener(e,n,{capture:s,signal:h.signal});c("pointerdown",e=>u=e.pointerType,!0),c("pointercancel",()=>u=null,!0),c("blur",()=>{u=null,p=0});for(const e of["pointerdown","contextmenu"])c(e,n=>{n.isTrusted&&(n.button>0||e==="contextmenu")&&(p=y()+R)},!0);return c("click",e=>{e.isTrusted&&u!==null&&!a()&&t.focus(),m(T,0)},!0),c("focus",()=>{d=!1,m(()=>u??T(),0)},!0),()=>{h.abort(),l=null,S.forEach(e=>e())}}
+            gateFocus(window, () => realParent.postMessage({ type: 'focusRefused' }, '*'));
+          })();
+        } catch (e) {}
+
+        // Last, so that if this throws, everything above is already set up.
+        forwardConsole(window.console, (line) => realParent.postMessage({ type: 'console', message: line }, '*'));
+      })();
+    </script>
+  <style id="claude-scrollbar">@layer claude-scrollbar{*{scrollbar-width:thin}html{scrollbar-color:rgb(128 128 128 / 50%) transparent}}</style><script>
+(function(){"use strict";if(window.__coworkHtmlReviewGuest)return;window.__coworkHtmlReviewGuest=true;var READY_TYPE="__cowork_html_review_ready__";var SEL_CLASS="__cwhr-sel";var CONTEXT_LEN=32;var EXACT_CAP=1000;var port=null;var mode=false;var chordLive=false;var pins=[];var quotes=[];var quoteRanges=Object.create(null);var hoverEl=null;var selected=null;var hasTextSel=false;var rafPending=false;var _MessageChannel=window.MessageChannel;var _topPost=window.top.postMessage.bind(window.top);function visibleText(el){var t=typeof el.innerText==="string"?el.innerText:(el.textContent||"");return t.replace(/\s+/g," ").trim();}var BUBBLE_CURSOR= "url(\"data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'24'%20height%3D'24'%20viewBox%3D'0%200%2024%2024'%3E%3Cpath%20d%3D'M12%20.5h0A11.5%2011.5%200%200%201%2023.5%2012v0A11.5%2011.5%200%200%201%2012%2023.5H2.5a2%202%200%200%201-2-2V12A11.5%2011.5%200%200%201%2012%20.5Z'%20fill%3D'%23fff'%20stroke%3D'rgba(0%2C0%2C0%2C0.22)'%20stroke-width%3D'1'%2F%3E%3C%2Fsvg%3E\") 1 23, url(\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAACjklEQVR4AbRWS2gaURR9TGpiFTUEWpKQkA+EruqizWcRSBRT/G8KKpXiyo0ra1fVNiDFLmypFUo3iht/iO4Uay1FGwtFECl1p6KWLly4CGqrSMTY+wRFQ7WhGYd7Zu697845b+7M8B6BJh+UxcXFG3a7XeTxeHQAC+C12+1+ZLPZhHgMbp8FjLWxAkaj8U48Hg8lEomfIpEoLBaLLTKZTAd4LJFI3kD8HsZ+xGKxoMFgYI9T+JvAtUAg8FylUn3hcDj8ra0t6vLyMmKxWIhCofSAfZyDMRqXy+Wr1eqvPp/vKYjMAEZsRMDpdN6MRCKf+Xz+8cbGBm2kckIAtXShUGgKh8Mnfr9/Ybh0IKDT6a4vLS19EggE+wwGY7jmUj6TyUTQyv35+fmP0MbBexkISKVS+97e3u1LsU0oAo67Go3G1i/pCZjN5t3Nzc0H/zPzPlH/ip8EWvbQYrHs4hwWmN3e3n62traGfZy7MtbX12fYbPYTIKIQOzs7C6urq/cgINVWVlaO4EtjEXq9nken06mksgMZtJthtVp5xNzcHBsEIEWu0Wg0RKVS2USz2WTigFx6hPCkMTfRarXgB6WQzd/j63Q6bdK+nB7j0KnRaCCCIMpTE4D2oEql8m1qAvV6/VSr1U5PIJvN+qFjv6fyBIVC4ZfD4XgJAmekC9RqNZROp1+FQqESCCDSBWCVO1EoFC8wOQZpAnjm0Wj0O/xX94H4HNAzotvtNnreFU6lUgllMplAMpnclcvlp8NURC6Xi8BLGc5N9NvtNqpWq6hcLqN8Pn8OLUkAMe/g4EAOG4WzizcTJpPpA6zFIpfL9Ra2I45/IRgM2lKp1LtisXjs9XpvHR4eHimVythF4n78BwAA//8r8OPFAAAABklEQVQDAPCY8Oae0TJxAAAAAElFTkSuQmCC\") 1 23, default";function injectStyle(){var style=document.createElement("style");var ANY=":not(#__cwhr_)";var MODE="html[data-cwhr-mode]";var COMPOSING=MODE+"[data-cwhr-composing]";style.textContent="."+SEL_CLASS+"{outline:1px solid hsl(40 70% 40%) !important;outline-offset:0;}"+MODE+ANY+","+MODE+" "+ANY+"{cursor:"+BUBBLE_CURSOR+" !important;}"+COMPOSING+ANY+","+COMPOSING+" "+ANY+"{cursor:default !important;}";(document.head||document.documentElement).appendChild(style);}function isUnique(sel){try{return document.querySelectorAll(sel).length===1;}catch(e){return false;}}function hasInvisibles(s){for(var i=0;i<s.length;i++){var c=s.codePointAt(i);if(c>0xffff)i++;if(c<=0x1f||c===0x061c||c===0x070f||c===0xad||(c>=0x7f&&c<=0x9f)||c===0x115f||c===0x1160||c===0x180e||(c>=0x200b&&c<=0x200f)||(c>=0x202a&&c<=0x202e)||(c>=0x2060&&c<=0x2064)||(c>=0x2066&&c<=0x2069)||c===0x3164||c===0xfeff||(c>=0xfff9&&c<=0xfffb)||c===0xffa0||(c>=0xe0000&&c<=0xe007f)){return true;}}return false;}function escapeAttr(v){return String(v).replace(/\\/g,"\\\\").replace(/"/g,'\\"');}function selectorFor(el){if(el.id&&!hasInvisibles(el.id)&&isUnique("#"+CSS.escape(el.id))){return"#"+CSS.escape(el.id);}for(var i=0;i<el.attributes.length;i++){var attr=el.attributes[i];if(attr.name.indexOf("data-")===0&&attr.value&&!hasInvisibles(attr.value)){var dataSel="["+attr.name+'="'+escapeAttr(attr.value)+'"]';if(isUnique(dataSel))return dataSel;}}var parts=[];var cur=el;while(cur&&cur!==document.body&&cur.nodeType===1&&parts.length<10){var sel=cur.tagName.toLowerCase();var parent=cur.parentElement;if(parent){var sameTag=[];for(var c=0;c<parent.children.length;c++){if(parent.children[c].tagName===cur.tagName)sameTag.push(parent.children[c]);}if(sameTag.length>1){sel+=":nth-of-type("+(sameTag.indexOf(cur)+1)+")";}}parts.unshift(sel);if(parent&&parent.id&&!hasInvisibles(parent.id)&&isUnique("#"+CSS.escape(parent.id))){parts.unshift("#"+CSS.escape(parent.id));return parts.join(" > ");}cur=parent;}if(cur===document.body){parts.unshift("body");return parts.join(" > ");}return":not(*)";}function descriptorFor(el){var tag="<"+el.tagName.toLowerCase()+">";var idPart=el.id?" #"+el.id:"";var text=visibleText(el).slice(0,60);var textPart=text?' "'+text+'"':"";var section=el.parentElement;while(section&&(!section.id||section.id.indexOf("artifacts-component-root")===0)){section=section.parentElement;}var sectionPart=section&&section.id?" in #"+section.id:"";return(tag+idPart+textPart+sectionPart).slice(0,400);}function textOffset(node,offset){var body=document.body;if(!body)return-1;try{var pre=document.createRange();pre.selectNodeContents(body);pre.setEnd(node,offset);return pre.toString().length;}catch(e){return-1;}}function rangeForOffsets(start,end){var body=document.body;if(!body)return null;var walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);var acc=0;var range=document.createRange();var haveStart=false;var t;while((t=walker.nextNode())){var next=acc+t.length;if(!haveStart&&start<next){range.setStart(t,start-acc);haveStart=true;}if(haveStart&&end<=next){range.setEnd(t,end-acc);return range;}acc=next;}return null;}function locateQuote(text,q){var ex=q.exact;if(!ex)return null;var hint=q.startOffset>=0?q.startOffset:0;if(text.slice(hint,hint+ex.length)===ex){return{start:hint,end:hint+ex.length};}var best=-1;var bestScore=-1;var bestDist=Infinity;var scanned=0;for(var idx=text.indexOf(ex);idx!==-1&&++scanned<=1000;idx=text.indexOf(ex,idx+1)){var before=text.slice(Math.max(0,idx-CONTEXT_LEN),idx);var after=text.slice(idx+ex.length,idx+ex.length+CONTEXT_LEN);var sc=0;for(var i=1;i<=q.prefix.length&&i<=before.length;i++){if(q.prefix[q.prefix.length-i]!==before[before.length-i])break;sc++;}for(var j=0;j<q.suffix.length&&j<after.length;j++){if(q.suffix[j]!==after[j])break;sc++;}var dist=Math.abs(idx-hint);if(sc>bestScore||(sc===bestScore&&dist<bestDist)){best=idx;bestScore=sc;bestDist=dist;}}return best===-1?null:{start:best,end:best+ex.length};}function collectLineRects(range,cap){var out=[];var rects=range.getClientRects();for(var i=0;i<rects.length&&out.length<cap;i++){var r=rects[i];if(r.width>0&&r.height>0){out.push({x:r.left,y:r.top,w:r.width,h:r.height});}}return out;}function reportTextSel(full){if(!port)return;var sel=window.getSelection();var r=sel&&!sel.isCollapsed&&sel.rangeCount>0?sel.getRangeAt(0):null;if(!r||!document.body||!document.body.contains(r.commonAncestorContainer)){if(hasTextSel){hasTextSel=false;port.postMessage({type:"textClear"});}return;}hasTextSel=true;var br=r.getBoundingClientRect();var msg={type:"textCapture",rect:{x:br.left,y:br.top,w:br.width,h:br.height},lineRects:collectLineRects(r,80),};if(full){var live=document.body.textContent||"";var so=textOffset(r.startContainer,r.startOffset);var eo=textOffset(r.endContainer,r.endOffset);if(so<0||eo<0||eo<=so){hasTextSel=false;port.postMessage({type:"textClear"});return;}var capped=Math.min(eo,so+EXACT_CAP);if(capped<eo){var hc=live.charCodeAt(capped-1);if(hc>=0xd800&&hc<=0xdbff)capped--;}if(capped<=so){port.postMessage(msg);return;}var pStart=Math.max(0,so-CONTEXT_LEN);var pc=live.charCodeAt(pStart);if(pc>=0xdc00&&pc<=0xdfff)pStart++;var sEnd=Math.min(live.length,capped+CONTEXT_LEN);if(sEnd<live.length){var sc=live.charCodeAt(sEnd-1);if(sc>=0xd800&&sc<=0xdbff)sEnd--;}msg.exact=live.slice(so,capped);msg.prefix=live.slice(pStart,so);msg.suffix=live.slice(capped,sEnd);msg.startOffset=so;msg.endOffset=capped;}port.postMessage(msg);}function clearSelection(){if(selected){selected.classList.remove(SEL_CLASS);selected=null;}}var cursorPending=false;var cursorX=-1;var cursorY=-1;function flushCursor(){cursorPending=false;if(!port)return;var hover=null;if(hoverEl&&hoverEl.nodeType===1&&hoverEl!==document.body&&hoverEl!==document.documentElement){var r=hoverEl.getBoundingClientRect();if(r.width>0||r.height>0){hover={x:r.left,y:r.top,w:r.width,h:r.height};}}port.postMessage({type:"cursor",x:cursorX,y:cursorY,hover:hover});}function scheduleCursor(){if(!cursorPending){cursorPending=true;requestAnimationFrame(flushCursor);}}function onMouseMove(ev){if(!mode||!port)return;var de=document.documentElement;if(ev.clientX>=de.clientWidth||ev.clientY>=de.clientHeight){cursorX=-1;cursorY=-1;hoverEl=null;scheduleCursor();return;}cursorX=ev.clientX;cursorY=ev.clientY;hoverEl=ev.target;scheduleCursor();}function onMouseLeave(){if(!mode||!port)return;cursorX=-1;cursorY=-1;hoverEl=null;scheduleCursor();}function onClick(ev){if(!port)return;if(!mode){var s=window.getSelection();if(!s||s.isCollapsed)port.postMessage({type:"clickAway"});return;}ev.preventDefault();ev.stopImmediatePropagation();var el=ev.target;if(!el||el.nodeType!==1||el===document.documentElement)return;if(el===document.body&&el.firstElementChild){}clearSelection();selected=el;el.classList.add(SEL_CLASS);var rect=el.getBoundingClientRect();var pinX=rect.width>0?(ev.clientX-rect.left)/ rect.width:0.5;var pinY=rect.height>0?(ev.clientY-rect.top)/ rect.height:0.5;port.postMessage({type:"capture",selector:selectorFor(el).slice(0,1000),textHint:visibleText(el).slice(0,300),descriptor:descriptorFor(el),pinX:Math.min(1,Math.max(0,pinX)),pinY:Math.min(1,Math.max(0,pinY)),clientX:ev.clientX,clientY:ev.clientY,rectLeft:rect.left,rectTop:rect.top,});}var keyEl=null;var keyAt=-1;function collectBlocks(el,out){for(var c=el.firstElementChild;c&&out.length<2000;c=c.nextElementSibling){var drawn=c.getClientRects().length>0;var own=/^(tr|img|svg|canvas|video|iframe|input|select|textarea|button|pre)$/i.test(c.tagName);for(var n=c.firstChild;n&&!own;n=n.nextSibling)own=n.nodeType===3&&/\S/.test(n.data);if(drawn&&own)out.push(c);var inner=!own||c.querySelector("p,h1,h2,h3,h4,h5,h6,li")?c:null;if(inner&&(drawn||getComputedStyle(c).display==="contents"))collectBlocks(inner,out);}return out;}function step(by){if(!mode||by===null)return onMouseLeave();var blocks=collectBlocks(document.body,[]);var i=blocks.indexOf(keyEl);if(i<0&&keyEl)i=keyAt;if(i<0)i=blocks.findIndex(function(b){return b.getBoundingClientRect().top>=0;});else i+=by;i=Math.max(0,Math.min(blocks.length-1,i));keyEl=hoverEl=blocks[i]||null;keyAt=i;if(!keyEl)return;keyEl.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});cursorX=cursorY=0;scheduleCursor();var tag=keyEl.tagName.toLowerCase();var label=keyEl.getAttribute("aria-label");var drawn=tag==="svg"||tag==="canvas"||keyEl.getAttribute("role")==="img";var text=(drawn&&label)||visibleText(keyEl)||keyEl.getAttribute("alt")||label||"";port.postMessage({type:"block",text:text.slice(0,300),tag:tag,index:i,count:blocks.length});}function pick(){if(!mode||!keyEl||!keyEl.isConnected)return;var r=keyEl.getBoundingClientRect();var nothing=function(){};onClick({target:keyEl,clientX:Math.max(0,r.left)+Math.min(12,r.width/ 2),clientY:Math.max(0,r.top)+Math.min(12,r.height/ 2),preventDefault:nothing,stopImmediatePropagation:nothing,});}function reportRects(){rafPending=false;if(!port)return;if(selected){var sr=selected.getBoundingClientRect();port.postMessage({type:"selRect",left:sr.left,top:sr.top,w:sr.width,h:sr.height,found:(sr.width>0||sr.height>0)&&document.documentElement.contains(selected),});}var rects=[];for(var i=0;i<pins.length;i++){var p=pins[i];var el=null;try{el=document.querySelector(p.selector);}catch(e){el=null;}if(!el){rects.push({id:p.id,x:0,y:0,found:false});continue;}var r=el.getBoundingClientRect();if(r.width===0&&r.height===0){rects.push({id:p.id,x:0,y:0,found:false});continue;}rects.push({id:p.id,x:r.left+p.pinX*r.width,y:r.top+p.pinY*r.height,found:true,});}var quoteRects=[];if(quotes.length>0){var live=null;for(var qi=0;qi<quotes.length;qi++){var q=quotes[qi];var qr=quoteRanges[q.id];if(qr===undefined){if(live===null){live=(document.body&&document.body.textContent)||"";}var loc=locateQuote(live,q);qr=(loc&&rangeForOffsets(loc.start,loc.end))||null;quoteRanges[q.id]=qr;}var qlr=qr?collectLineRects(qr,80):[];quoteRects.push(qlr.length>0?{id:q.id,found:true,lineRects:qlr}:{id:q.id,found:false,lineRects:[]});}}sentScrollY=window.scrollY||0;port.postMessage({type:"rects",rects:rects,quoteRects:quoteRects,scrollY:sentScrollY,});}function scheduleRects(){if(rafPending)return;rafPending=true;var done=false;function run(){if(done)return;done=true;reportRects();}requestAnimationFrame(run);setTimeout(run,150);}var sentScrollY=0;function scheduleAnchoredRects(){if(selected||pins.length>0||quotes.length>0)scheduleRects();}function setMode(on){mode=!!on;document.documentElement.toggleAttribute("data-cwhr-mode",mode);if(!mode){hoverEl=keyEl=null;clearSelection();}}function setComposing(open){document.documentElement.toggleAttribute("data-cwhr-composing",!!open);}function onPortMessage(ev){var data=ev.data;if(!data)return;if(data.type==="mode")setMode(data.on);else if(data.type==="composing")setComposing(data.open);else if(data.type==="chordLive")chordLive=!!data.on;else if(data.type==="step")step(data.by);else if(data.type==="pick")pick();else if(data.type==="pins"){pins=Array.isArray(data.pins)?data.pins:[];scheduleRects();}else if(data.type==="quotes"){quotes=Array.isArray(data.quotes)?data.quotes:[];quoteRanges=Object.create(null);scheduleRects();}else if(data.type==="clearSelection"){clearSelection();}else if(data.type==="clearTextSel"){var ts=window.getSelection();if(ts)ts.removeAllRanges();hasTextSel=false;}else if(data.type==="restoreScroll"){var ry=Number(data.y);if(isFinite(ry)&&ry>0){window.scrollTo(0,ry);window.addEventListener("load",function(){window.scrollTo(0,ry);});}}}function start(){injectStyle();var channel=new _MessageChannel();port=channel.port1;port.onmessage=onPortMessage;_topPost({type:READY_TYPE,token:"21b8a90d-41b9-40e8-8a41-342ed97dbd30"},"*",[channel.port2]);document.addEventListener("mousemove",onMouseMove,true);document.documentElement.addEventListener("mouseleave",onMouseLeave);document.addEventListener("click",onClick,true);function onSelCommit(){reportTextSel(true);}document.addEventListener("mouseup",onSelCommit,true);document.addEventListener("keyup",onSelCommit,true);document.addEventListener("selectionchange",function(){var s=window.getSelection();if(hasTextSel&&(!s||s.isCollapsed))reportTextSel(false);});document.addEventListener("keydown",function(ev){if(ev.key==="Escape"&&port)port.postMessage({type:"dismiss"});if(chordLive&&port&&ev.altKey){var t=ev.composedPath?ev.composedPath()[0]:ev.target;var editable=!!t&&(t.isContentEditable===true||t.tagName==="INPUT"||t.tagName==="TEXTAREA"||t.tagName==="SELECT");if(!editable&&ev.code==="KeyC"&&!ev.metaKey&&!ev.ctrlKey&&!ev.shiftKey)ev.preventDefault();if(!ev.repeat){port.postMessage({type:"chord",key:ev.key,code:ev.code,meta:ev.metaKey,ctrl:ev.ctrlKey,shift:ev.shiftKey,composing:ev.isComposing===true,editable:editable,});}}},true);var textSelPending=false;function scheduleTextSel(){if(textSelPending)return;textSelPending=true;requestAnimationFrame(function(){textSelPending=false;reportTextSel(false);});}function onLayoutChange(){scheduleRects();if(mode&&hoverEl)scheduleCursor();if(hasTextSel)scheduleTextSel();}window.addEventListener("scroll",onLayoutChange,true);window.addEventListener("resize",onLayoutChange);var observer=new MutationObserver(function(){quoteRanges=Object.create(null);scheduleAnchoredRects();if(hasTextSel)scheduleTextSel();});function observe(){if(document.body)observer.observe(document.body,{childList:true,subtree:true});}if(document.body)observe();else document.addEventListener("DOMContentLoaded",observe);setInterval(function(){if((window.scrollY||0)!==sentScrollY)scheduleRects();else scheduleAnchoredRects();},2000);}if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",start);}else{start();}})();
+</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Softmax and linear attention on parity (draft)</title>
+
+<!--
+  HOW THIS FILE IS PUT TOGETHER
+  =============================
+  One file. The text of the post is the block that starts at  id="post-source"  further down.
+  It is ordinary HTML with LaTeX between $...$ (inline), \[...\] or \begin{equation}/\begin{align}.
+
+  TWO WAYS TO EDIT
+    a. In the browser: press "Edit source" in the bar at the top. The source opens next to a live
+       preview. "Download .html" saves a copy of this file with your edits in it.
+    b. In a text editor: edit the post-source block and reload.
+  One rule: never write a script tag inside the post-source block. It would end the block early.
+
+  FOUR BUILDING BLOCKS. Wrap or unwrap text in them to change what is boxed or folded.
+
+  1. Drop-down (folded by default; add the attribute `open` to show it unfolded):
+
+       <details class="more">
+         <summary>One line saying what is inside</summary>
+         ...derivation, table, details...
+       </details>
+
+     To promote a derivation into the main text, delete the details and summary lines around it.
+     Equations inside a drop-down are unnumbered (use \[ \begin{aligned} ... \end{aligned} \]) so
+     folding never changes the numbering outside.
+
+  2. Key statement (the single light blue-grey box; one or two sentences, no lists):
+
+       <p class="key">...</p>
+
+  3. A place where the argument is loose. The label says which kind:
+
+       <aside class="caveat"><b>Not rigorous.</b> ...</aside>
+       <aside class="caveat"><b>Assumption.</b> ...</aside>
+       <aside class="caveat"><b>Empirical, not derived.</b> ...</aside>
+
+
+  CITATIONS. In the text: <a class="cite" href="#ref-KEY">Author 2020</a>. The matching entry in the
+  reference list at the end is <li id="ref-KEY">...</li>. Clicking a citation jumps to its entry.
+
+  4. Notes to ourselves (yellow). Inline: <mark class="todo">...</mark>. Block: <p class="todo">...</p>
+     or <div class="todo">...</div>. "Hide notes" in the bar hides them all (it sets class="final"
+     on the body tag, and the downloaded file keeps that setting).
+
+  CAPTIONS still to be rewritten are wrapped in <mark class="draft">. "Hide notes" removes the highlight
+  and keeps the text. A table caption is a <p class="tabcap">.
+
+  FIGURES are drawn from the JSON in the <pre hidden id="data-NAME"> next to each
+  <div class="chart" id="chart-NAME">. Edit the JSON. A block with "runs" is drawn as seeds and medians;
+  a block with "series" is drawn as a line chart; a block with "bars" as horizontal bars; a block with "groups" as a log-log scatter; a block with "curves" as curves on linear axes. An empty <div id="table-NAME"> is filled with the numbers.
+
+  TO PUBLISH: delete the elements with id="bar" and id="editor" if you do not want the editing tools.
+-->
+
+<script>
+window.MathJax = {
+  tex: {
+    inlineMath: [['$', '$'], ['\\(', '\\)']],
+    tags: 'ams',
+    macros: {
+      E: '\\mathbb{E}',
+      R: '\\mathbb{R}',
+      softmax: '\\operatorname{softmax}',
+      Cov: '\\operatorname{Cov}',
+      He: '\\operatorname{He}'
+    }
+  },
+  svg: { fontCache: 'global' },
+  options: { ignoreHtmlClass: 'mj-wait' }
+};
+</script>
+<script defer="" src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.min.js"></script>
+
+<style>
+  :root {
+    --bg: #ffffff;
+    --panel: #f6f6f4;
+    --ink: #1c1c1c;
+    --ink2: #666666;
+    --rule: #e2e2e2;
+    --key: #eaeff6;        /* the one box colour */
+    --note: #fff1a8;       /* notes to ourselves */
+    --s1: #257de0;         /* softmax */
+    --s2: #f47230;         /* softmax-less */
+    --s3: #00b894;         /* linear attention */
+    --s4: #6a4ce2;         /* GDN */
+    --s5: #f2a600;         /* GDN [-1, 1] */
+    --grid: #e7e7e7;
+    --axis: #c2c2c2;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #191919; --panel: #202020; --ink: #efefef; --ink2: #9c9c9c; --rule: #333333;
+      --key: #242c38; --note: #4d4412;
+      --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #9887ef; --s5: #d28e05; --grid: #303030; --axis: #474747;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 19px/1.62 Charter, "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  }
+  main { width: 100%; max-width: 720px; margin: 0 auto; padding: 48px 20px 120px; min-width: 0; }
+  h1, h2, h3, summary, figcaption, .legend, .caveat b, .disclaimer b, table, .byline { font-family: var(--sans); }
+  h1 { font-size: 2.05rem; line-height: 1.18; margin: 0 0 .4em; letter-spacing: -.01em; text-wrap: balance; }
+  h2 { font-size: 1.45rem; line-height: 1.25; margin: 2.6em 0 .6em; padding-top: 1.1em; border-top: 1px solid var(--rule); }
+  h3 { font-size: 1.08rem; margin: 2em 0 .4em; }
+  p { margin: 0 0 1.05em; }
+  ol, ul { margin: 0 0 1.05em; padding-left: 1.4em; }
+  li { margin-bottom: .5em; }
+  a { color: inherit; }
+  .byline { color: var(--ink2); font-size: .85rem; margin-bottom: 1.6em; }
+  a.cite { text-decoration: underline dotted; text-decoration-color: var(--ink2); text-underline-offset: .18em; }
+  a.cite:hover { text-decoration-style: solid; }
+  .refs { list-style: none; padding-left: 0; font-size: .86em; line-height: 1.5; overflow-wrap: anywhere; }
+  .refs li { padding-left: 1.6em; text-indent: -1.6em; margin-bottom: .7em; scroll-margin-top: 5em; }
+  .refs li:target { background: var(--key); box-shadow: 0 0 0 6px var(--key); border-radius: 2px; }
+
+  /* display math scrolls sideways on a phone instead of widening the page */
+  mjx-container[display="true"] { overflow-x: auto; overflow-y: hidden; max-width: 100%; min-width: 0 !important; padding: 2px 0; }
+
+  /* disclaimer at the top */
+  .disclaimer { border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 14px 0; margin: 0 0 2.2em; font-size: .92em; }
+  .disclaimer b { font-size: .8em; letter-spacing: .02em; text-transform: uppercase; color: var(--ink2); margin-right: .3em; }
+
+  /* 1. drop-down */
+  details.more { margin: 0 0 1.2em; border-left: 2px solid var(--rule); padding-left: 16px; }
+  details.more > summary { cursor: pointer; color: var(--ink2); font-size: .86rem; padding: 2px 0; }
+  details.more > summary:hover { color: var(--ink); }
+  details.more[open] > summary { margin-bottom: .7em; }
+  details.more > *:last-child { margin-bottom: .2em; }
+
+  /* 2. key statement */
+  .key { background: var(--key); border-radius: 4px; padding: 14px 18px; margin: 1.5em 0; }
+
+  /* 3. where the argument is loose */
+  .caveat { border-left: 2px solid var(--ink2); padding: 0 0 0 14px; margin: 1.2em 0; font-size: .92em; }
+  .caveat b { font-size: .8em; letter-spacing: .02em; text-transform: uppercase; color: var(--ink2); margin-right: .3em; }
+
+  /* 4. notes to ourselves */
+  .todo { background: var(--note); color: inherit; }
+  p.todo, div.todo { padding: 10px 14px; border-radius: 4px; font-size: .9em; margin: 0 0 1.05em; }
+  div.todo > *:last-child { margin-bottom: 0; }
+  mark.todo { padding: 0 .2em; }
+  body.final .todo { display: none; }
+  mark.draft { background: var(--note); color: inherit; }      /* caption text still to be rewritten */
+  body.final mark.draft { background: none; }
+
+  /* tables */
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: .84rem; line-height: 1.45; margin: 0 0 1em; }
+  th, td { text-align: left; vertical-align: top; padding: 7px 12px 7px 0; border-bottom: 1px solid var(--rule); }
+  th { color: var(--ink2); font-weight: 600; white-space: nowrap; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  table.defs td:first-child { white-space: nowrap; padding-right: 20px; }
+  table.defs td { font: inherit; font-size: .95em; }
+
+  /* figures */
+  figure { margin: 2em 0; }
+  figcaption { font-size: .86rem; line-height: 1.5; color: var(--ink2); margin: .6em 0 .8em; }
+  figcaption .fignum, .tabcap .fignum { color: var(--ink); font-weight: 600; }
+  .tabcap { font-family: var(--sans); font-size: .86rem; line-height: 1.5; color: var(--ink2); margin: 0 0 1.4em; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: .8rem; color: var(--ink2); margin-bottom: 6px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { display: inline-block; border-radius: 50%; flex: none; }
+  .chart { position: relative; }
+  .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .chart text { font: 12px var(--sans); fill: var(--ink2); }
+  .chart .grid { stroke: var(--grid); stroke-width: 1; }
+  .chart .axis { stroke: var(--axis); stroke-width: 1; }
+  .chart .s0 { --c: var(--ink2); } .chart .s1 { --c: var(--s1); } .chart .s2 { --c: var(--s2); }
+  .chart .s3 { --c: var(--s3); } .chart .s4 { --c: var(--s4); } .chart .s5 { --c: var(--s5); }
+  .chart .ref { stroke: var(--ink2); stroke-width: 1.25; }
+  .chart .ref.dash { stroke-dasharray: 4 4; opacity: .7; }
+  .chart .bar { fill: var(--c); }
+  .chart text.note { fill: var(--ink2); font-style: italic; }
+  .chart .seed { fill: var(--c); opacity: .42; }
+  .chart .mean { fill: var(--c); stroke: var(--bg); stroke-width: 2; }
+  .chart .none { fill: var(--bg); stroke: var(--c); stroke-width: 2; }
+  .chart .line { stroke: var(--c); stroke-width: 2; fill: none; stroke-linecap: round; }
+  .chart .line.dash { stroke-dasharray: 2 5; }
+  .chart .hit { fill: transparent; cursor: default; }
+  .chart .thin { stroke: var(--c); stroke-width: 1.25; fill: none; opacity: .5; stroke-linejoin: round; }
+  .chart path.line { stroke-linejoin: round; }
+  .chart .pt { fill: var(--c); stroke: var(--bg); stroke-width: 1.5; }
+  .chart .guide { stroke: var(--axis); stroke-width: 1; }
+  .chart text.lab { fill: var(--ink); }
+  .chart .err { font: 13px var(--sans); color: var(--ink2); padding: 12px 0; }
+  .tip {
+    position: absolute; pointer-events: none; z-index: 2; display: none; max-width: 240px;
+    background: var(--ink); color: var(--bg); border-radius: 4px; padding: 6px 9px; font: 12px/1.4 var(--sans);
+    white-space: pre-line;
+  }
+
+  /* editing tools */
+  #bar {
+    position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px;
+    padding: 8px 16px; background: var(--bg); border-bottom: 1px solid var(--rule); font: 13px var(--sans); color: var(--ink2);
+  }
+  #bar button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--rule); border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+  #bar button:hover { border-color: var(--ink2); }
+  #bar label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  #edit-tools { display: none; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+  body.editing #edit-tools { display: inline-flex; }
+  #editor { display: none; }
+  body.editing #layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+  body.editing #editor { display: block; position: sticky; top: var(--barh, 42px); height: calc(100vh - var(--barh, 42px)); }
+  #src {
+    display: block; width: 100%; height: 100%; resize: none; border: 0; border-right: 1px solid var(--rule); outline: 0;
+    padding: 14px 16px; background: var(--panel); color: var(--ink); tab-size: 2; white-space: pre-wrap;
+    font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (max-width: 900px) {
+    body.editing #layout { display: block; }
+    body.editing #editor { height: 46vh; }
+    #src { border-right: 0; border-bottom: 1px solid var(--rule); }
+  }
+  @media (max-width: 520px) { body { font-size: 17px; } main { padding: 28px 16px 80px; } }
+</style>
+</head>
+
+<body>
+
+<div id="bar">
+  <button type="button" id="edit-toggle">Edit source</button>
+  <span id="edit-tools">
+    <button type="button" id="download">Download .html</button>
+    <button type="button" id="copy">Copy source</button>
+    <button type="button" id="revert">Revert to file</button>
+    <span>Double-click a paragraph in the preview to find it in the source.</span>
+  </span>
+  <button type="button" id="toggle-all">Open all drop-downs</button>
+  <label><input type="checkbox" id="hide-notes"> Hide notes</label>
+  <span id="status" role="status"></span>
+</div>
+
+<div id="layout">
+  <section id="editor"><textarea id="src" spellcheck="false" aria-label="Source of the post"></textarea></section>
+  <main id="post"></main>
+</div>
+
+<!-- ============================================================================================ -->
+<!-- THE POST. Everything between the next line and the closing tag of this block is the source.   -->
+<!-- ============================================================================================ -->
+<script type="text/plain" id="post-source">
+<h1>Analyzing the Training Dynamics of Softmax and Linear Attention for Parity</h1>
+<p class="byline">Danny Sallis, Alok Shah · 12/10/2026</p>
+
+<aside class="disclaimer">
+  <b>Before you read.</b>
+  (1) This post is not rigorous. We present heuristics meant to reasonably explain the empirical
+  phenomena we observe. We label precisely where we cut corners. (2) We cannot exhaustively sweep
+  model sizes and sample budgets, so we use a fixed scale and sample budget and
+  sweep the remaining “learning” parameters (learning rate, seed, and so on).
+  (3) Most of the results are self-contained and thoroughly ablated. A comprehensive appendix is
+  available upon request. It exceeds the GitHub hosting size for the blog.
+  <div style="margin-top: .9em">
+    <b>AI use statement.</b>
+    Claude was used heavily to implement experiments and perform certain mathematical derivations. The
+    writeup itself is our ideas and scaffolds polished with Claude, and involved many rounds of back-and-forth.
+  </div>
+</aside>
+
+
+<!-- ===================================== INTRODUCTION ===================================== -->
+
+<p>
+  Parity is a canonical setting for studying the training dynamics of deep learning models
+  (<a class="cite" href="#ref-barak2022">Barak et al. 2022</a>; <a class="cite" href="#ref-abbe2023a">Abbe et al. 2023a</a>). While the transformer (<a class="cite" href="#ref-vaswani2017">Vaswani et al. 2017</a>) has become the de facto architecture choice, it is well documented that, barring unusual
+  initializations and other tricks, softmax attention still struggles to learn parities
+  (<a class="cite" href="#ref-hahn2020">Hahn 2020</a>; <a class="cite" href="#ref-chiang2022">Chiang &amp; Cholak 2022</a>; <a class="cite" href="#ref-bhattamishra2023">Bhattamishra et al. 2023</a>; <a class="cite" href="#ref-hahn2024">Hahn &amp; Rofin 2024</a>). Recently, linear attention (<a class="cite" href="#ref-katharopoulos2020">Katharopoulos et al. 2020</a>) and subsequent model families (<a class="cite" href="#ref-schlag2021">Schlag et al. 2021</a>; <a class="cite" href="#ref-yang2024">Yang et al. 2024</a>; <a class="cite" href="#ref-yang2025">Yang et al. 2025</a>),
+  which rewrite the attention operation as a recurrence over the sequence, have emerged as popular
+  alternatives, largely due to subquadratic memory costs in the sequence length. While typically thought of as "strictly" less expressive than softmax attention, recurrent architectures empirically excel at
+  state-tracking tasks (often with length generalization), including parity (<a class="cite" href="#ref-grazzi2025">Grazzi et al. 2025</a>; <a class="cite" href="#ref-petty2026">Petty et al. 2026</a>). Prior work attributes this largely
+  to task-family-dependent expressivity gains (<a class="cite" href="#ref-sarrof2024">Sarrof et al. 2024</a>; <a class="cite" href="#ref-grazzi2025">Grazzi et al. 2025</a>; <a class="cite" href="#ref-petty2026">Petty et al. 2026</a>). However, this neglects the practical difficulty of gradient-based optimization, which often keeps an
+  architecture from reaching the solutions that expressivity results say exist.
+</p>
+<p>
+  We study both full parity and sparse parity. Everything we report is relative to a fixed budget. We expect that every model here learns parity given enough samples, so we instead analyze how the sample complexity grows with parity degree.
+</p>
+<p>Within these constraints, our core findings are:</p>
+<ol>
+  <li>
+    <b>Softmax makes parity more expensive.</b>
+    On full parity, every additional bit shrinks the Fourier weight on the degree-$n$ product by a
+    factor of order $1/n$, where without softmax the factor is a constant. We trace this back to the
+    averaging property of softmax. Removing the average restores learning. On sparse parity the same
+    handicap shows up under SGD, but Adam narrows it.
+  </li>
+  <li>
+    <b>Linear attention and Gated DeltaNet learn after a plateau whose length we can somewhat predict.</b>
+    We model the training dynamics as a feedback loop between the readout and the features. Linearizing
+    at initialization and solving gives exponential growth, and the plateau is the time that growth
+    takes. Assuming the escape rate is proportional to the initial overlap leaves one constant to fit.
+    The fitted law predicts, on held-out runs, how long the plateau lasts and whether a run learns
+    within the budget.
+  </li>
+</ol>
+
+
+<!-- ===================================== RELATED WORK ===================================== -->
+
+<h2>Related Work</h2>
+
+<details class="more">
+  <summary>Parity, transformer expressivity, linearized attention, and learning dynamics</summary>
+  <p>
+    Parity learning dates back to <a class="cite" href="#ref-minsky1969">Minsky &amp; Papert (1969)</a>, who showed that perceptrons require order equal to the
+    input size to compute parity. <a class="cite" href="#ref-rumelhart1986">Rumelhart, Hinton &amp; Williams (1986)</a> showed that neural networks can learn it. Parity was
+    repopularized in the form we use here by <a class="cite" href="#ref-graves2016">Graves (2016)</a>.
+  </p>
+  <p>
+    For transformers, <a class="cite" href="#ref-hahn2020">Hahn (2020)</a> showed that models with a fixed number of layers and heads cannot model
+    periodic finite-state languages, including parity. With soft attention, cross-entropy approaches
+    chance as the input length grows. <a class="cite" href="#ref-chiang2022">Chiang &amp; Cholak (2022)</a> constructed transformers that express parity exactly,
+    but with confidence that vanishes as the input length grows. <a class="cite" href="#ref-barak2022">Barak et al. (2022)</a> showed that SGD learns sparse
+    parities near the computational limit, making “hidden progress” that is not visible in the loss or
+    accuracy. <a class="cite" href="#ref-petty2026">Petty et al. (2026)</a> proved that the class of problems on which transformers are thought to
+    length-generalize does not contain all aperiodic state-tracking problems (e.g., tracking the value of
+    variables assigned by value in a program), though certain transformers recognize all soluble regular
+    languages.
+  </p>
+  <p>
+    For linearized attention, most results concern expressivity. <a class="cite" href="#ref-sarrof2024">Sarrof et al. (2024)</a> showed that linear state
+    space models (including some linearized attention architectures) implement length-generalizing
+    solutions to some problems that transformers struggle to represent exactly, particularly aperiodic
+    state tracking, but cannot solve parity unless negative eigenvalues are allowed. <a class="cite" href="#ref-grazzi2025">Grazzi et al. (2025)</a> showed
+    that negative eigenvalues allow DeltaNet to solve parity, and proved that linear RNNs with only
+    positive eigenvalues cannot (in finite-precision arithmetic). <a class="cite" href="#ref-petty2026">Petty et al. (2026)</a> proved that GDNs with
+    positive eigenvalues express all aperiodic problems in fixed-precision arithmetic, and some periodic
+    ones (e.g., the language $(aa)^*$). Empirically they also succeed on soluble problems (e.g., tracking
+    the value of variables assigned by self-reference in a program). Whether they can express all soluble
+    problems is open.
+  </p>
+  <p>
+    Expressivity results do not say how an architecture learns at the problem sizes it can represent.
+    <a class="cite" href="#ref-abbe2022">Abbe et al. (2022)</a> showed that depth-2 networks trained with SGD need a (merged) staircase structure to learn
+    sparse functions efficiently, which sparse parity lacks. <a class="cite" href="#ref-abbe2023a">Abbe et al. (2023a)</a> introduced leap complexity and
+    bounds on the time to learn a problem of given leap complexity. Transformers have a simplicity bias
+    toward low-sensitivity functions (<a class="cite" href="#ref-bhattamishra2023">Bhattamishra et al. 2023</a>), which makes parity, whose output flips with every input
+    bit, hard to learn. <a class="cite" href="#ref-hoffmann2024">Hoffmann et al. (2024)</a> study “Eureka moments”, in which a transformer makes little progress
+    and then improves rapidly, and connect them to small gradients through softmax.
+  </p>
+  <p>
+    Less work analyzes the training dynamics of linear attention. <a class="cite" href="#ref-zhang2025">Zhang et al. (2025)</a> study in-context linear
+    regression in multi-head linear self-attention and find sudden drops in the loss, similar to the
+    Eureka moments of <a class="cite" href="#ref-hoffmann2024">Hoffmann et al. (2024)</a>. Parity remains relatively unexplored.
+  </p>
+</details>
+
+
+<!-- ===================================== PRELIMINARIES ===================================== -->
+
+<h2>Preliminaries</h2>
+
+<h3>The task</h3>
+
+<p>
+  Draw $n$ bits $x \in \{-1, +1\}^n$ uniformly at random. The target is the parity of a
+  fixed set $S \subseteq [n]$ with $|S| = k$:
+</p>
+\begin{equation}\label{eq:parity}
+  \chi_S(x) = \prod_{i \in S} x_i .
+\end{equation}
+<p>
+  When $k = n$ we call the task full parity, the setting of <a class="cite" href="#ref-hahn2020">Hahn (2020)</a> and <a class="cite" href="#ref-chiang2022">Chiang &amp; Cholak (2022)</a>. When $k \ll n$ it is
+  sparse parity (<a class="cite" href="#ref-barak2022">Barak et al. 2022</a>; <a class="cite" href="#ref-abbe2022">Abbe et al. 2022</a>). The model outputs a real number $f(x)$ and is trained with squared loss,
+</p>
+\begin{equation}\label{eq:mse}
+  L = \E\big[ (f(x) - \chi_S(x))^2 \big] .
+\end{equation}
+
+<details class="more">
+  <summary>Why not cross-entropy?</summary>
+  <p>
+    TLDR it makes the math easier. Near $f = 0$, which is where a model sits before it has learned
+    anything, cross-entropy is the same loss up to constants. With label $y = \chi_S(x) \in \{\pm 1\}$ and
+    logit $f$,
+  </p>
+  \[
+  \begin{aligned}
+    \log(1 + e^{-yf}) &= \log 2 - \tfrac{1}{2}\, yf + \tfrac{1}{8} f^2 + O(f^4) && (y^2 = 1) \\
+    \Rightarrow \quad \E \log(1 + e^{-\chi_S f}) &= \log 2 - \tfrac{1}{2} + \tfrac{1}{8}\, \E\big[ (f - 2\chi_S)^2 \big] + O(\E f^4) .
+  \end{aligned}
+  \]
+  <p>So near zero output, minimizing cross-entropy is minimizing squared loss against the target $2\chi_S$.</p>
+</details>
+
+<h3>The model</h3>
+
+<p>
+  Each bit becomes one token, and we write its embedding as
+</p>
+\begin{equation}\label{eq:embed}
+  e_t = m_t + x_t\, d .
+\end{equation}
+<p>
+  Here $m_t$ is the part that does not depend on the bit (the position, for instance) and $d$ is the
+  direction that flips sign with the bit. A token that takes only two values can always be written this
+  way, so nothing is being assumed.
+</p>
+<p>
+  The layers turn these embeddings into a feature vector $z(x) \in \R^D$ at the readout position, and a
+  linear readout $a$ gives the output:
+</p>
+\begin{equation}\label{eq:readout}
+  f(x) = a^\top z(x) .
+\end{equation}
+
+<h3>Attention Operations</h3>
+
+<p>
+  In each layer, position $t$ with input $u_t$ forms a query, a key and a value,
+  $q_t = W_q u_t$, $k_t = W_k u_t$, $v_t = W_v u_t$. Every attention operation in this post then outputs
+</p>
+\begin{equation}\label{eq:sum}
+  o_t = \sum_{i \le t} w_{ti}\, v_i ,
+\end{equation}
+<p>
+  and the only thing that changes from one model to the next is the weights $w_{ti}$.
+</p>
+
+<p><b>Softmax attention</b> (<a class="cite" href="#ref-vaswani2017">Vaswani et al. 2017</a>) exponentiates the query–key scores and normalizes them:</p>
+\begin{equation}\label{eq:softmax}
+  w_{ti} = \frac{\exp(q_t^\top k_i)}{\sum_{j \le t} \exp(q_t^\top k_j)} .
+\end{equation}
+<p>
+  These weights are positive and sum to one, so the output is an average of the values.
+</p>
+
+<p><b>Linear attention</b> (<a class="cite" href="#ref-katharopoulos2020">Katharopoulos et al. 2020</a>) drops both the exponential and the normalization:</p>
+\begin{equation}\label{eq:la}
+  w_{ti} = q_t^\top k_i .
+\end{equation}
+<p>
+  Now a weight can have either sign, and the weights do not have to sum to anything. The output is a
+  signed sum of the values. Linear attention is usually written as a recurrence on a matrix-valued state,
+  $S_t = S_{t-1} + v_t k_t^\top$ with $o_t = S_t q_t$, which is the same thing. It's slightly more illuminating to think of the state as an associative memory that
+  files the value $v_t$ under the key $k_t$, and the query looks it up (<a class="cite" href="#ref-schlag2021">Schlag et al. 2021</a>).
+</p>
+
+<details class="more">
+  <summary>Alternative Derivation</summary>
+  <p>
+    Linear recurrent models can be read as online learners (see Table 1 of <a class="cite" href="#ref-yang2025">Yang et al. (2025)</a>). In that view the
+    update is the solution of
+  </p>
+  \[
+    S_t = \arg\max_S \; \langle S k_t, v_t \rangle \quad \text{s.t.} \quad \tfrac{1}{2} \| S - S_{t-1} \|_F^2 \le \epsilon .
+  \]
+  <p>
+    Setting the gradient of the Lagrangian
+    $\langle S k_t, v_t \rangle - \lambda \big( \tfrac{1}{2} \| S - S_{t-1} \|_F^2 - \epsilon \big)$
+    to zero,
+  </p>
+  \[
+    v_t k_t^\top - \lambda (S - S_{t-1}) = 0 \quad \Rightarrow \quad S_t = S_{t-1} + \tfrac{1}{\lambda}\, v_t k_t^\top ,
+  \]
+  <p>which is the recurrence above once $1/\lambda$ is absorbed into $v_t$.</p>
+</details>
+
+<p>
+  <b>Gated DeltaNet</b> (GDN; <a class="cite" href="#ref-yang2025">Yang et al. 2025</a>). Linear attention adds $v_t k_t^\top$ to the memory no matter what $S_{t-1}$
+  already stores under $k_t$. GDN instead reads what the memory currently returns for $k_t$,
+  writes only the correction, as in DeltaNet (<a class="cite" href="#ref-schlag2021">Schlag et al. 2021</a>; <a class="cite" href="#ref-yang2024">Yang et al. 2024</a>), and lets the old state decay a little:
+</p>
+\begin{equation}\label{eq:gdn}
+  \begin{aligned}
+    S_t &= S_{t-1} A_t + \beta_t\, v_t k_t^\top, \qquad o_t = S_t q_t , \\
+    A_t &= \alpha_t \big( I - \beta_t k_t k_t^\top \big) .
+  \end{aligned}
+\end{equation}
+<p>
+  $\alpha_t \in (0,1)$ is how much of the old state is kept, and $\beta_t$ is how strongly the new pair is
+  written. Unrolling the recurrence from $S_0 = 0$ puts GDN in the same form as everything else, a
+  weighted sum \eqref{eq:sum} with
+</p>
+\begin{equation}\label{eq:gdn-weights}
+  w_{ti} = \beta_i\, k_i^\top A_{i+1} \cdots A_t\, q_t .
+\end{equation}
+<p>
+  This is still a key–query inner product. The query is first passed back through every decay and
+  correction that happened after token $i$ was written. So GDN, like linear attention, takes a signed sum.
+</p>
+
+<details class="more">
+  <summary>A more detailed derivation</summary>
+  <p>
+    Take the regression loss $\ell_t(S) = \tfrac{1}{2} \| S k_t - v_t \|^2$, whose gradient is
+    $(S k_t - v_t) k_t^\top$, and take one gradient step of size $\beta_t$ starting from the decayed state
+    $\alpha_t S_{t-1}$. With the decay left out for a moment this is the delta rule (<a class="cite" href="#ref-widrow1960">Widrow &amp; Hoff 1960</a>), and the model is DeltaNet
+    (<a class="cite" href="#ref-schlag2021">Schlag et al. 2021</a>; <a class="cite" href="#ref-yang2024">Yang et al. 2024</a>):
+  </p>
+  \[
+  \begin{aligned}
+    S_t &= S_{t-1} - \beta_t (S_{t-1} k_t - v_t) k_t^\top \\
+        &= S_{t-1} (I - \beta_t k_t k_t^\top) + \beta_t\, v_t k_t^\top .
+  \end{aligned}
+  \]
+  <p>Putting $\alpha_t$ back gives \eqref{eq:gdn}. Unrolling it:</p>
+  \[
+  \begin{aligned}
+    S_t &= S_{t-1} A_t + \beta_t\, v_t k_t^\top \\
+        &= S_{t-2} A_{t-1} A_t + \beta_{t-1}\, v_{t-1} k_{t-1}^\top A_t + \beta_t\, v_t k_t^\top \\
+        &= \sum_{i \le t} \beta_i\, v_i k_i^\top A_{i+1} \cdots A_t , \\
+    o_t = S_t q_t &= \sum_{i \le t} \big( \beta_i\, k_i^\top A_{i+1} \cdots A_t\, q_t \big)\, v_i .
+  \end{aligned}
+  \]
+</details>
+
+<p>
+  The usual range is $\beta_t \in (0,1)$. With unit-length keys, each write multiplies whatever is stored
+  along $k_t$ by $1 - \beta_t$ (times the decay), so in that range a write can only shrink it. We also
+  run a variant with $\beta_t \in (0,2)$, as in <a class="cite" href="#ref-grazzi2025">Grazzi et al. (2025)</a>, where the factor ranges over $(-1, 1)$ and a single token can
+  flip the sign of what is stored. We call it GDN&nbsp;[−1,&nbsp;1].
+</p>
+<p>
+  GDN is close to what is deployed at scale. Kimi Delta Attention uses the update \eqref{eq:gdn} with a
+  per-channel forget gate in place of the scalar $\alpha_t$ (<a class="cite" href="#ref-kimi2025">Kimi Team et al. 2025</a>).
+</p>
+
+<p class="key">
+  TLDR: Softmax attention averages its values. Linear attention and Gated DeltaNet add them up with signed
+  weights.
+</p>
+
+
+<!-- ===================================== SETUP ===================================== -->
+
+<h2>Setup</h2>
+
+<p>
+  We train five models of the same size: a transformer with softmax attention, the same transformer with
+  the softmax removed, linear attention, GDN, and GDN&nbsp;[−1,&nbsp;1]. The second one is our control. Its
+  attention weights are the raw scores $q_t^\top k_i$ of \eqref{eq:la}, and nothing else about the
+  transformer changes. We call it the softmax-less transformer.
+</p>
+<p>
+  Every model has width 128 and depth 4, which comes to about half a million parameters. Every run gets
+  the same budget: 20,000 steps, each on a fresh batch of 256 random inputs, so 5.12 million samples in
+  all. The learning rate is tuned separately for every cell, meaning every combination of model, task
+  and $n$. When we say a model did not learn, we mean within this budget.
+</p>
+
+<details class="more">
+  <summary>Architecture and training details</summary>
+  <div class="tablewrap">
+  <table>
+    <tr><th>Size</th><td>Width 128, four layers, four heads of dimension 32, an MLP of width 256 after each attention operation. 0.53 million parameters for the two transformers, 0.60 million for linear attention and GDN.</td></tr>
+    <tr><th>Transformers</th><td>Pre-LayerNorm (<a class="cite" href="#ref-ba2016">Ba et al. 2016</a>), as in GOTU (<a class="cite" href="#ref-abbe2023b">Abbe et al. 2023b</a>). Sequence length $N = n + 1$.</td></tr>
+    <tr><th>Data</th><td>A fresh batch of 256 uniformly random inputs at every step. In tokens the budget is 5.12 million times $n + 1$.</td></tr>
+    <tr><th>Optimizer</th><td>Transformer comparisons: AdamW (<a class="cite" href="#ref-loshchilov2019">Loshchilov &amp; Hutter 2019</a>) without weight decay, ten seeds per cell, best of three learning rates ($3\!\times\!10^{-4}$, $10^{-3}$, $3\!\times\!10^{-3}$) per cell. Linear attention and GDN: plain SGD and AdamW, three seeds per cell, learning rate swept per cell. The sparse-parity comparisons between the two transformers also use SGD, with and without momentum, at five or six seeds per cell.</td></tr>
+    <tr><th>“Learned”</th><td>Either accuracy over all $2^n$ inputs reaches 0.9 (checked every 50 steps), or the parity coefficient (defined below) first reaches $\tfrac12$. The distinction does not matter in practice, and having both simplifies the analysis.</td></tr>
+  </table>
+  </div>
+  <p>How the attention operation is wired in the two families ($d_h = 32$ is the head dimension):</p>
+  <div class="tablewrap">
+  <table>
+    <tr><th></th><th>Transformers</th><th>Linear attention, GDN</th></tr>
+    <tr><th>Mask and readout</th><td>bidirectional; CLS token first</td><td>causal; readout token appended last</td></tr>
+    <tr><th>$q$, $k$ scale</th><td>raw: $q \cdot k / \sqrt{d_h}$</td><td>both L2-normalized, $q$ also multiplied by $d_h^{-1/2}$, so each score is bounded by $1/\sqrt{d_h}$</td></tr>
+    <tr><th>Short conv</th><td>none</td><td>causal depthwise conv (kernel 4) + SiLU (<a class="cite" href="#ref-elfwing2018">Elfwing et al. 2018</a>) on $q$, $k$ and $v$</td></tr>
+    <tr><th>Output norm</th><td>none</td><td>RMSNorm (<a class="cite" href="#ref-zhang2019">Zhang &amp; Sennrich 2019</a>) on each head’s output, with a learnable weight</td></tr>
+    <tr><th>Output gate</th><td>none</td><td>output × SiLU($W_g x$)</td></tr>
+  </table>
+  </div>
+</details>
+
+<h3>Quantities we track</h3>
+
+<p>
+  To aid with debugging and analysis, we measure a few quantities at initialization and over the course
+  of training. The first is the <em>parity coefficient</em> $c := \E[f \chi_S]$, the part of the
+  model’s output that lies along the target. Squared loss separates it from everything else:
+</p>
+\begin{equation}\label{eq:loss-fourier}
+  L = \sum_{B \neq S} \hat f(B)^2 + (1 - c)^2 , \qquad \hat f(B) := \E[f \chi_B] .
+\end{equation}
+
+<details class="more">
+  <summary>Derivation</summary>
+  <p>
+    Any real-valued function of $\pm 1$ bits can be written in exactly one way as a sum of parities,
+    $f = \sum_{B \subseteq [n]} \hat f(B)\, \chi_B$ with $\hat f(B) = \E[f \chi_B]$. This is the Fourier
+    expansion on the hypercube (<a class="cite" href="#ref-odonnell2014">O’Donnell 2014</a>). The parities are orthonormal under the uniform distribution, and the
+    coefficient on the target is $c = \hat f(S)$. Then
+  </p>
+  \[
+  \begin{aligned}
+    L &= \E\big[ (f - \chi_S)^2 \big] \\
+      &= \E f^2 - 2\, \E[f \chi_S] + 1 && (\chi_S^2 = 1) \\
+      &= \sum_{B} \hat f(B)^2 - 2c + 1 && \text{(Parseval)} \\
+      &= \sum_{B \neq S} \hat f(B)^2 + (1 - c)^2 && \big( \hat f(S)^2 = c^2 \big) .
+  \end{aligned}
+  \]
+</details>
+
+<p>
+  The same expansion applies to the features $z(x)$, one coordinate at a time. That lets us ask what a
+  model has to work with before any training happens. We use four quantities, all measured at
+  initialization.
+</p>
+
+<div class="tablewrap">
+<table class="defs">
+  <tr>
+    <td>$h := \E[z\, \chi_S] \in \R^D$</td>
+    <td>How much of the target is already in the features. $\|h\|$ is its <em>amplitude</em>.</td>
+  </tr>
+  <tr>
+    <td>$M_k := \dfrac{\sum_{|B| = k} \|\E[z \chi_B]\|^2}{\sum_{B \neq \emptyset} \|\E[z \chi_B]\|^2}$</td>
+    <td>The <em>Fourier weight at degree $k$</em>: the fraction of the features’ variance that sits on products of exactly $k$ bits. The $M_k$ are nonnegative and sum to one.</td>
+  </tr>
+  <tr>
+    <td>$\rho_0^2 := h^\top \Sigma^{-1} h, \;\; \Sigma = \Cov(z)$</td>
+    <td>The <em>starting overlap</em>: the $R^2$ of the best linear readout of the target from the features.</td>
+  </tr>
+  <tr>
+    <td>$G_S := \big\| \nabla_\theta\, \E[\chi_S f] \big\|^2$</td>
+    <td>The <em>gradient signal</em>: how fast gradient descent grows $c$ while the output is still near zero.</td>
+  </tr>
+</table>
+</div>
+<p>
+  For $n \le 16$ we compute all four exactly, by running the model on every one of the $2^n$ inputs. For
+  larger $n$ we estimate them by sampling.
+</p>
+
+
+<!-- ===================================== RESULT 1 ===================================== -->
+
+<h2>Softmax pays more for every bit</h2>
+
+<p>
+  We start by replicating softmax attention's known struggle with parity (<a class="cite" href="#ref-hahn2020">Hahn 2020</a>; <a class="cite" href="#ref-chiang2022">Chiang &amp; Cholak 2022</a>; <a class="cite" href="#ref-hahn2024">Hahn &amp; Rofin 2024</a>). After performing various ablations on the transformer, we found that removing the softmax, so that the attention output is $QK^\top V$, helped the most.
+
+We then trained both models on full parity at $n = 6$, $8$ and $10$:
+</p>
+
+<figure id="fig-full-parity">
+  <div class="legend">
+    <span><i style="width:10px;height:10px;background:var(--s1)"></i>softmax transformer</span>
+    <span><i style="width:10px;height:10px;background:var(--s2)"></i>softmax-less transformer</span>
+    <span><i style="width:7px;height:7px;background:var(--ink2);opacity:.5"></i>one seed</span>
+    <span><i style="width:12px;height:12px;background:var(--ink2)"></i>median seed</span>
+  </div>
+  <div class="chart" id="chart-full-parity"></div>
+<pre hidden id="data-full-parity">
+{
+  "batch": 256,
+  "budget_steps": 20000,
+  "seeds": "all",
+  "average": "median",
+  "models": {
+    "softmax":  { "name": "softmax transformer",      "series": 1 },
+    "identity": { "name": "softmax-less transformer", "series": 2 }
+  },
+  "runs": [
+    { "model": "softmax",  "n": 6,  "learned_at_step": [250, 450, 450, 450, 550, 850, 1900, 1950, 4300, 11400], "failed": 0 },
+    { "model": "softmax",  "n": 8,  "learned_at_step": [3650, 7550, 8950, 15250, 15400, 18650],                 "failed": 4 },
+    { "model": "softmax",  "n": 10, "learned_at_step": [],                                                     "failed": 10 },
+    { "model": "identity", "n": 6,  "learned_at_step": [100, 150, 150, 150, 200, 200, 200, 250, 600],           "failed": 1 },
+    { "model": "identity", "n": 8,  "learned_at_step": [400, 550, 550, 800, 850, 1300, 1350, 2250, 5950],       "failed": 1 },
+    { "model": "identity", "n": 10, "learned_at_step": [3250, 3550, 3950, 4350, 4800, 11150, 18250],            "failed": 3 }
+  ]
+}
+</pre>
+  <figcaption>
+    <span class="fignum">Figure 1.</span>
+    Sample complexity vs the number of bits. Ten seeds per model and $n$, swept over a learning rate grid.
+  </figcaption>
+
+</figure>
+
+<p>
+  The budget softmax needs grows much faster with $n$, and softmax falls out of budget at $n = 10$ bits. To figure out why, we analyze the gradient
+  signal $G_S$ at initialization.
+</p>
+
+<figure id="fig-init-signal">
+  <div class="legend">
+    <span><i style="width:10px;height:10px;background:var(--s1)"></i>softmax transformer</span>
+    <span><i style="width:10px;height:10px;background:var(--s2)"></i>softmax-less transformer</span>
+  </div>
+  <div class="chart" id="chart-init-signal"></div>
+<pre hidden id="data-init-signal">
+{
+  "x": { "label": "number of bits (full parity)", "values": [4, 6, 8, 10, 12], "prefix": "n = " },
+  "y": { "label": "gradient signal at initialization", "min": 1e-23, "max": 1e-4,
+         "ticks": [1e-21, 1e-18, 1e-15, 1e-12, 1e-9, 1e-6], "format": "pow10" },
+  "series": [
+    { "name": "softmax",      "series": 1, "values": [4.5e-6, 6.5e-10, 3.1e-14, 2.3e-17, 8.7e-22] },
+    { "name": "softmax-less", "series": 2, "values": [6.5e-6, 1.6e-8, 4.9e-11, 2.7e-13, 2.5e-14] }
+  ]
+}
+</pre>
+  <figcaption>
+    <span class="fignum">Figure 2.</span>
+    Gradient signal $G_S$ at initialization vs the number of bits, on a log scale. Weights are $\mu$P’d (<a class="cite" href="#ref-yang2021">Yang &amp; Hu 2021</a>)
+    at four times the base width, median over five seeds, computed over all $2^n$ inputs.
+  </figcaption>
+
+</figure>
+
+<p>
+  The two models start level at four bits and are more than seven orders of magnitude apart by twelve.
+  Without softmax, two more bits cost a factor of a few hundred at most. With softmax they cost a factor
+  of thousands. Why?
+</p>
+
+
+<h2>A heuristic explanation</h2>
+
+<p>
+  TLDR: softmax is an average. The target is a product of bits, and a linear readout can only output
+  what the features already contain, so gradient descent needs some product-of-bits content in the
+  features to get started. We follow the bits through one layer at initialization and count how much of
+  that content comes out. Softmax hands the next layer an average of the tokens, an average of $n$
+  random signs is tiny, and every bit in the product pays that price again.
+</p>
+
+<h3>Softmax is an average plus a small correction</h3>
+
+<p>
+  At initialization the scores $s_{ti} = q_t^\top k_i$ are small, so we can expand the exponentials in
+  \eqref{eq:softmax}. Write $N = n + 1$ for the sequence length and $\bar s_t$ for the mean score in
+  row $t$:
+</p>
+\begin{align}
+  \softmax(s)_{ti} &= \frac{1}{N} \Big[ 1 + (s_{ti} - \bar s_t) + O(s^2) \Big] , \label{eq:softmax-expansion} \\
+  o_t &= \underbrace{\frac{1}{N} \sum_i v_i}_{\text{average}} \;+\; \underbrace{\frac{1}{N} \sum_i (s_{ti} - \bar s_t)\, v_i}_{\text{correction}} \;+\; O(s^2) . \label{eq:avg-correction}
+\end{align}
+<p>
+  To leading order softmax attention ignores the scores and takes a plain average over positions. The
+  part that depends on the scores, the only part that can multiply one token by another, arrives with a
+  $1/N$ in front of it.
+</p>
+
+<details class="more">
+  <summary>Derivation of \eqref{eq:softmax-expansion}</summary>
+  \[
+  \begin{aligned}
+    \softmax(s)_{ti} &= \frac{e^{s_{ti}}}{\sum_j e^{s_{tj}}} \\
+      &= \frac{1 + s_{ti} + O(s^2)}{\sum_j \big( 1 + s_{tj} + O(s^2) \big)} && \big( e^x = 1 + x + O(x^2) \big) \\
+      &= \frac{1 + s_{ti} + O(s^2)}{N \big( 1 + \bar s_t + O(s^2) \big)} && \big( \textstyle\sum_j 1 = N, \;\; \sum_j s_{tj} = N \bar s_t \big) \\
+      &= \frac{1}{N} \big( 1 + s_{ti} + O(s^2) \big) \big( 1 - \bar s_t + O(s^2) \big) && \big( \tfrac{1}{1+x} = 1 - x + O(x^2) \big) \\
+      &= \frac{1}{N} \Big[ 1 + (s_{ti} - \bar s_t) + O(s^2) \Big] .
+  \end{aligned}
+  \]
+  <p>
+    The mean is subtracted because of the denominator: dividing by $1 + \bar s_t$ is, to first order,
+    multiplying by $1 - \bar s_t$. Two sanity checks: Softmax does not change when the same constant is
+    added to every score in a row, so only differences from the row mean can matter. And the weights
+    sum to one, so the corrections to $1/N$ must sum to zero, which $\sum_i (s_{ti} - \bar s_t) = 0$
+    does.
+  </p>
+</details>
+
+<p>
+  This $1/N$ dilution of each token is the mechanism behind the limitation results of <a class="cite" href="#ref-hahn2020">Hahn (2020)</a>, and what the
+  fix of <a class="cite" href="#ref-chiang2022">Chiang &amp; Cholak (2022)</a> works against. <a class="cite" href="#ref-hoffmann2024">Hoffmann et al. (2024)</a> also connect slow learning in transformers to small gradients through softmax. What we add is
+  the count below of how it compounds with the number of bits in the product.
+</p>
+
+<p>
+  By \eqref{eq:embed} each value is affine in its bit, $v_i = W_v m_i + x_i W_v d$. Put that into the
+  average:
+</p>
+\begin{equation}\label{eq:avg-split}
+  \frac{1}{N} \sum_i v_i \;=\; \underbrace{\frac{1}{N} \sum_i W_v m_i}_{\text{does not depend on the bits}} \;+\; \underbrace{\Big( \frac{1}{N} \sum_i x_i \Big)\, W_v d}_{\text{depends on the bits}} .
+\end{equation}
+<p>
+  The first term is order one. The second is a fixed direction times the average of $n$ random signs,
+  and an average of $n$ random signs has size $1/\sqrt{n}$. This is just the law of large numbers. Call $\varepsilon$ the size of the bit part relative to
+  the constant part. For softmax, $\varepsilon^2 \propto 1/n$.
+</p>
+<p>
+  A signed sum behaves differently, because nothing is divided by $N$. Its bit part is a sum of $n$
+  random signs, of size $\sqrt{n}$. If the part that does not depend on the bits also only adds up to
+  about $\sqrt{n}$, the ratio $\varepsilon$ no longer depends on $n$. That “if” is the one assumption
+  in this section.
+</p>
+
+<aside class="caveat">
+  <b>Assumption 1 (incoherence).</b> In a signed sum, the terms that do not depend on the bits are
+  mostly specific to their token. Whatever component they share across tokens is small enough that it
+  has not yet added up: $n \ll n_\times$, where $n_\times$ is the ratio of their token-to-token
+  variance to the squared norm of the shared component. Then their sum grows like $\sqrt{n}$, not
+  like $n$.
+</aside>
+
+<details class="more">
+  <summary>The counting behind Assumption 1</summary>
+  <p>
+    <em>We used Claude for this derivation and verified it numerically.</em> With the query held fixed,
+    a signed-sum weight is affine in the bit too: $w_i = q^\top k_i = \omega_i + \omega' x_i$.
+    Multiplying out and using $x_i^2 = 1$,
+  </p>
+  \[
+  \begin{aligned}
+    \sum_i w_i v_i &= \sum_i (\omega_i + \omega' x_i)(W_v m_i + x_i W_v d) \\
+      &= \sum_i \underbrace{\big( \omega_i W_v m_i + \omega' W_v d \big)}_{c_i \text{ (constant)}} \;+\; \sum_i x_i \underbrace{\big( \omega_i W_v d + \omega' W_v m_i \big)}_{b_i \text{ (bits)}} .
+  \end{aligned}
+  \]
+  <p>
+    The bit part has independent random signs, so the cross terms vanish. For the constant part, split
+    each $c_i = \bar c + r_i$ into the component $\bar c$ shared by every token and a token-specific
+    remainder $r_i$, with the $r_i$ uncorrelated across tokens:
+  </p>
+  \[
+  \begin{aligned}
+    \E \Big\| \sum_i x_i b_i \Big\|^2 &= \sum_i \| b_i \|^2 = n\, \beta^2 && \big( \beta^2 := \text{mean of } \| b_i \|^2 \big) \\
+    \Big\| \sum_i c_i \Big\|^2 &\approx n^2 \| \bar c \|^2 + n\, \varrho^2 && \big( \varrho^2 := \text{mean of } \| r_i \|^2 \big) \\
+    \varepsilon^2 &\approx \frac{n\, \beta^2}{n\, \varrho^2 + n^2 \| \bar c \|^2} = \frac{\varepsilon_0^2}{1 + n / n_\times} , && \varepsilon_0^2 := \frac{\beta^2}{\varrho^2} , \quad n_\times := \frac{\varrho^2}{\| \bar c \|^2} .
+  \end{aligned}
+  \]
+  <p>
+    For $n \ll n_\times$ the bits and the constant part both grow like $\sqrt{n}$ and their ratio is
+    the fixed number $\varepsilon_0$. This is what “order one” means for a signed sum, and it is
+    Assumption 1. For $n \gg n_\times$ the shared component takes over and $\varepsilon$ decays like
+    $n^{-1/2}$, as it does for softmax. The shared component is never zero: the term $\omega' W_v d$
+    is the same for every token by construction. The average \eqref{eq:avg-split} is the extreme case
+    where everything constant is shared, so its $n_\times$ is of order one.
+  </p>
+</details>
+
+<p>
+  We do not derive $n_\times$, so we check Assumption 1 by measurement. Write
+</p>
+\begin{equation}\label{eq:bit-share}
+  \hat\varepsilon^2 := \frac{\E \| z - \E z \|^2}{\E \| z \|^2}
+\end{equation}
+<p>
+  for the share of the final features’ variance that depends on the bits at all, at initialization. It
+  is $\varepsilon^2 / (1 + \varepsilon^2)$ measured on the final features, so it tracks
+  $\varepsilon^2$ whenever that is small.
+</p>
+
+<figure id="fig-bit-share">
+  <div class="legend">
+    <span><i style="width:10px;height:10px;background:var(--s1)"></i>softmax transformer</span>
+    <span><i style="width:10px;height:10px;background:var(--s2)"></i>softmax-less transformer</span>
+  </div>
+  <div class="chart" id="chart-bit-share"></div>
+<pre hidden id="data-bit-share">
+{
+  "x": { "label": "number of bits", "values": [8, 16, 32, 64, 128], "prefix": "n = ", "log": true },
+  "y": { "label": "ε̂², the bit-dependent share of feature variance", "min": 2e-4, "max": 0.45,
+         "ticks": [0.0003, 0.001, 0.003, 0.01, 0.03, 0.1, 0.3], "format": "percent" },
+  "series": [
+    { "name": "softmax",      "series": 1, "values": [0.00429, 0.00274, 0.00141, 0.00081, 0.00035] },
+    { "name": "softmax-less", "series": 2, "values": [0.0484, 0.124, 0.163, 0.217, 0.111] }
+  ]
+}
+</pre>
+  <figcaption>
+    <span class="fignum">Figure 3.</span>
+    $\hat\varepsilon^2$ at initialization vs the number of bits. Median over three seeds, estimated on 4,096 random inputs.
+  </figcaption>
+ </figure>
+
+<p>
+  Under softmax $\hat\varepsilon^2$ falls roughly like $1/n$, as the law of large numbers says it
+  should. Without softmax it does not fall until past 64 tokens, where the shared component catches up.
+</p>
+
+<h3>Every extra bit costs another factor of $n$</h3>
+
+<p>
+  The attention output next goes through a normalization and then the MLP. The normalization divides
+  everything by the same number, so it leaves $\varepsilon$ alone. The MLP forms the bit product by applying a nonlinearity to a constant plus $\varepsilon$ times something that carries the
+  bits. To see how much of a $k$-bit product comes out, we expand the nonlinearity in Hermite
+  polynomials (<a class="cite" href="#ref-benarous2021">Ben Arous et al. 2021</a>; see also <a class="cite" href="#ref-damian">Damian 2026</a>), and read off the
+  coefficients with Stein’s lemma (<a class="cite" href="#ref-stein1981">Stein 1981</a>). Each bit in the product costs one factor of $\varepsilon$. In terms of the Fourier
+  weight $M_k$ from the table of measurements,
+</p>
+\begin{equation}\label{eq:degree-ratio}
+  \frac{M_{k+1}}{M_k} \;\propto\; \varepsilon^2 .
+\end{equation}
+
+<p class="key">
+  Each extra bit in the product multiplies the Fourier weight by a factor proportional to
+  $\varepsilon^2$. For a signed sum that factor is order one. For softmax it is $1/n$: every extra bit
+  costs softmax another factor of $n$.
+</p>
+
+<details class="more">
+  <summary>Derivation of \eqref{eq:degree-ratio}: normalization, Hermite expansion, Stein’s lemma</summary>
+  <p>
+    <em>We used Claude heavily for this derivation and checked it numerically.</em>
+  </p>
+  <p>
+    <b>Normalization.</b> Write the attention output as a constant part $o_{\mathrm c}$ plus a bit part
+    $\delta$ of relative size $\varepsilon$. To first order,
+  </p>
+  \[
+    \frac{o_{\mathrm c} + \delta}{\| o_{\mathrm c} + \delta \|} = \frac{o_{\mathrm c}}{\| o_{\mathrm c} \|} + \frac{1}{\| o_{\mathrm c} \|} \Big( I - \frac{o_{\mathrm c} o_{\mathrm c}^\top}{\| o_{\mathrm c} \|^2} \Big) \delta + O(\varepsilon^2) ,
+  \]
+  <p>
+    so the constant part is rescaled to unit size and the bit part keeps its relative size. Following
+    one coordinate, what reaches the nonlinearity $\varphi$ is $u = \bar u + \varepsilon\, g$, with
+    $g = n^{-1/2} \sum_i x_i$ the normalized sum of the bits. By the central limit theorem $g$ is close
+    to a standard Gaussian.
+  </p>
+  <p>
+    <b>Hermite expansion.</b> The Hermite polynomials are $\He_0 = 1$, $\He_1(g) = g$,
+    $\He_2(g) = g^2 - 1$, $\He_3(g) = g^3 - 3g$, and so on, with
+    $\E[\He_j(G) \He_k(G)] = k!\, \mathbf{1}[j = k]$ for a standard Gaussian $G$. So
+  </p>
+  \[
+    \varphi(\bar u + \varepsilon g) = \sum_{k \ge 0} \frac{\vartheta_k}{k!}\, \He_k(g), \qquad \vartheta_k := \E\big[ \varphi(\bar u + \varepsilon G)\, \He_k(G) \big] .
+  \]
+  <p>
+    <b>Stein’s lemma</b> says $\E[G\, F(G)] = \E[F'(G)]$ for smooth $F$. Together with the recurrence
+    $\He_{k+1}(G) = G\, \He_k(G) - \He_k'(G)$ it moves one derivative onto $F$ at a time:
+  </p>
+  \[
+  \begin{aligned}
+    \E\big[ F\, \He_{k+1} \big] &= \E\big[ G \cdot F\, \He_k \big] - \E\big[ F\, \He_k' \big] && \text{(recurrence)} \\
+      &= \E\big[ (F\, \He_k)' \big] - \E\big[ F\, \He_k' \big] && \text{(Stein’s lemma on } F\, \He_k \text{)} \\
+      &= \E\big[ F'\, \He_k \big] && \text{(product rule)} \\
+    \Longrightarrow \quad \E\big[ F\, \He_k \big] &= \E\big[ F^{(k)} \big] && \text{(apply } k \text{ times)} .
+  \end{aligned}
+  \]
+  <p>
+    With $F(G) = \varphi(\bar u + \varepsilon G)$, every derivative brings down one $\varepsilon$:
+    $\vartheta_k = \varepsilon^k C_k$ with $C_k := \E[\varphi^{(k)}(\bar u + \varepsilon G)]$.
+  </p>
+  <p>
+    <b>From Hermite polynomials to parities.</b> That Hermite polynomials of a normalized sum of bits
+    are sums of parities is classical (<a class="cite" href="#ref-odonnell2014">O’Donnell 2014</a>). Use $g = n^{-1/2} \sum_i x_i$ and $x_i^2 = 1$:
+  </p>
+  \[
+  \begin{aligned}
+    \He_2(g) &= \frac{1}{n} \Big( \sum_i x_i \Big)^2 - 1 \\
+             &= \frac{1}{n} \Big( n + 2 \sum_{i &lt; j} x_i x_j \Big) - 1 = \frac{2}{n} \sum_{i &lt; j} x_i x_j , \\
+    \He_k(g) &= \frac{k!}{n^{k/2}} \sum_{|B| = k} \chi_B \;+\; \big( \text{lower-degree terms, smaller by } 1/n \big) .
+  \end{aligned}
+  \]
+  <p>
+    The first identity is exact. The second holds for a fixed $k$ and large $n$.
+    This is why we use Hermite polynomials and not powers of $g$. In $g^2$ the diagonal terms
+    $x_i^2 = 1$ add up to a constant, and the $-1$ in $\He_2$ removes exactly that constant. The
+    coefficient of one $k$-bit parity in $\varphi(u)$ is therefore
+  </p>
+  \[
+    \frac{\vartheta_k}{k!} \cdot \frac{k!}{n^{k/2}} = \varepsilon^k\, n^{-k/2}\, C_k .
+  \]
+  <p>
+    <b>Collect by degree.</b> Square it and multiply by the number of $k$-bit parities,
+    $\binom{n}{k} \approx n^k / k!$. The powers of $n$ cancel:
+  </p>
+  \[
+    M_k \;\propto\; \binom{n}{k}\, \varepsilon^{2k}\, n^{-k}\, C_k^2 \;\approx\; \frac{\varepsilon^{2k}\, C_k^2}{k!} , \qquad\qquad \frac{M_{k+1}}{M_k} = \varepsilon^2 \cdot \frac{C_{k+1}^2}{(k+1)\, C_k^2} .
+  \]
+  <div class="tablewrap">
+  <table>
+    <tr><th></th><th>Coefficient of one $k$-bit parity</th><th>Fourier weight at degree $k$</th></tr>
+    <tr><td>Average (softmax), $\varepsilon^2 \propto 1/n$</td><td>$n^{-k}$</td><td>$n^{-(k-1)}$</td></tr>
+    <tr><td>Signed sum, $\varepsilon$ order one</td><td>$n^{-k/2}$</td><td>order one</td></tr>
+  </table>
+  </div>
+</details>
+
+<aside class="caveat">
+  <b>Not rigorous.</b> One layer, at initialization, one coordinate at a time, with the normalized sum
+  of bits treated as Gaussian, for fixed $k$ and large $n$. On the full models at initialization the
+  measured ratio $M_{k+1}/M_k$ is 0.004 to 0.03 with softmax and 0.07 to 0.14 without ($n$ from 8 to 12).
+</aside>
+
+<h3>Why this slows learning</h3>
+
+<p>
+  The label enters the loss \eqref{eq:loss-fourier} only through the parity coefficient
+  $c = a^\top h$, where $h$ is how much of the target the features carry. If $h$ is tiny, and stays tiny
+  when the parameters move a little, the label is nearly invisible to gradient descent. Full parity is
+  the product of all $n$ bits, which is the degree where softmax leaves the least weight. That is the
+  gap in Figure 2.
+</p>
+
+
+
+<h2>Testing the explanation</h2>
+
+<p>
+  If the averaging in softmax is the problem, two ablations should help. First, just remove the softmax
+  altogether. Second, as per \eqref{eq:avg-correction}, keep the softmax and remove only the uniform
+  average and the $1/N$ in front of the correction:
+</p>
+\begin{equation}\label{eq:ablation}
+  w_{ti} \;=\; N \cdot \softmax(s)_{ti} - 1 \;=\; (s_{ti} - \bar s_t) + O(s^2) .
+\end{equation}
+
+
+<p>Under the same conditions as Figure 1, here is what happens at ten bits, where the softmax transformer never fit in the budget.</p>
+
+<figure id="fig-ablation">
+  <div class="chart" id="chart-ablation"></div>
+<pre hidden id="data-ablation">
+{
+  "x": { "label": "seeds that learned full parity at n = 10, out of 10", "max": 10, "ticks": [0, 2, 4, 6, 8, 10] },
+  "bars": [
+    { "name": "softmax",       "series": 1, "learned": 0,    "total": 10 },
+    { "name": "N·softmax − 1", "series": 0, "learned": 8,    "total": 10, "median_samples": 646400 },
+    { "name": "softmax-less",  "series": 2, "learned": 7,    "total": 10, "median_samples": 1113600 }
+  ]
+}
+</pre>
+  <figcaption>
+    <span class="fignum">Figure 4.</span>
+    Seeds that learned full parity at $n = 10$, out of ten, for each architecture. The label gives the median
+    samples over the seeds that learned.
+  </figcaption>
+</figure>
+
+<p>
+  Removing the average and rescaling brings ten-bit parity back inside the budget, about as often as
+  removing the softmax altogether and in fewer samples.
+</p>
+<p>
+  Subtracting the uniform component from attention has been proposed before for other reasons: against
+  oversmoothing (<a class="cite" href="#ref-ali2023">Ali, Galanti &amp; Wolf 2023</a>), for signal propagation at initialization (<a class="cite" href="#ref-noci2023">Noci et al. 2023</a>), and in linear attention (ZeroS; <a class="cite" href="#ref-lu2025">Lu et al. 2025</a>). Here it is
+  only a test of the explanation.
+</p>
+
+
+<!-- ===================================== SPARSE PARITY ===================================== -->
+
+<h2>Sparse parity</h2>
+
+<p>
+  TLDR: the same handicap shows up under SGD, and Adam narrows it.
+</p>
+<p>
+  Sparse parity asks for the product of $k$ particular bits out of $n$ (<a class="cite" href="#ref-barak2022">Barak et al. 2022</a>). \eqref{eq:degree-ratio}
+  applies unchanged, but implies something different. For full parity the product has $n$
+  bits in it, so the cost to softmax compounds as the sequence grows. For sparse parity the product has
+  a fixed $k$ bits, so the cost is a fixed power of $n$:
+</p>
+\begin{equation}\label{eq:sparse-gap}
+  \frac{\text{weight on the target, softmax}}{\text{weight on the target, signed sum}} \;\approx\; n^{-(k-1)} .
+\end{equation}
+
+
+<details class="more">
+  <summary>Derivation of \eqref{eq:sparse-gap}</summary>
+  <p>
+    The target is one particular parity of degree $k$, out of $\binom{n}{k}$. From the derivation of
+    \eqref{eq:degree-ratio}, the coefficient of one $k$-bit parity is $\varepsilon^k n^{-k/2} C_k$.
+    Square it, and divide by the total bit-dependent variance, which is proportional to
+    $\varepsilon^2$:
+  </p>
+  \[
+  \begin{aligned}
+    \text{weight on one } k\text{-bit parity} \;&\propto\; \frac{\varepsilon^{2k}\, n^{-k}}{\varepsilon^{2}} \;=\; \varepsilon^{2(k-1)}\, n^{-k} \\
+    \text{average (softmax), } \varepsilon^2 \propto 1/n : \quad &\propto\; n^{-(k-1)} \cdot n^{-k} \;=\; n^{-(2k-1)} \\
+    \text{signed sum, } \varepsilon \text{ order one} : \quad &\propto\; n^{-k} \\
+    \text{ratio} \;&\approx\; n^{-(k-1)} .
+  \end{aligned}
+  \]
+  <aside class="caveat">
+    <b>Not rigorous.</b> Same caveats as for \eqref{eq:degree-ratio}.
+  </aside>
+</details>
+
+
+
+<p>
+  We trained both transformers with plain SGD on sparse parity with $k = 2$ to $6$ relevant bits among
+  $n = 8$.
+</p>
+
+<figure id="fig-sparse-sgd">
+  <div class="legend">
+    <span><i style="width:10px;height:10px;background:var(--s1)"></i>softmax transformer</span>
+    <span><i style="width:10px;height:10px;background:var(--s2)"></i>softmax-less transformer</span>
+    <span><i style="width:9px;height:9px;border:2px solid var(--ink2)"></i>only some seeds learned, or none</span>
+  </div>
+  <div class="chart" id="chart-sparse-sgd"></div>
+<pre hidden id="data-sparse-sgd">
+{
+  "x": { "label": "relevant bits k, among n = 8 (plain SGD)", "values": [2, 3, 4, 5, 6], "prefix": "k = " },
+  "y": { "label": "samples until learned", "min": 2e4, "max": 5.12e6, "budget": 5.12e6,
+         "ticks": [3e4, 1e5, 3e5, 1e6], "format": "samples" },
+  "series": [
+    { "name": "softmax",      "series": 1, "values": [276480, 3394560, null, null, null],      "learned": ["5 of 5", "5 of 5", "0 of 5", "not run", "not run"] },
+    { "name": "softmax-less", "series": 2, "values": [30720, 92160, 363520, 1059840, 2365440], "learned": ["5 of 5", "5 of 5", "5 of 5", "5 of 5", "3 of 5"] }
+  ]
+}
+</pre>
+  <figcaption>
+    <span class="fignum">Figure 5.</span>
+    Sample complexity vs the number of relevant bits $k$, at fixed $n = 8$. Plain SGD, five seeds per
+    cell, median over the seeds that learned.
+  </figcaption>
+  <details class="more">
+    <summary>Other sequence lengths, and SGD with momentum</summary>
+    <div class="tablewrap">
+  <table>
+    <tr><th>Optimizer</th><th>Model</th><th class="num">$k$</th><th class="num">$n = 8$</th><th class="num">$n = 16$</th><th class="num">$n = 32$</th><th class="num">$n = 64$</th></tr>
+    <tr><td>plain SGD</td><td>softmax</td><td class="num">2</td><td class="num">5 of 5 · 276k</td><td class="num">5 of 5 · 1.02M</td><td class="num">3 of 5 · 3.85M</td><td class="num">0 of 5</td></tr>
+    <tr><td>plain SGD</td><td>softmax</td><td class="num">3</td><td class="num">5 of 5 · 3.39M</td><td class="num">0 of 5</td><td class="num">0 of 5</td><td class="num">0 of 5</td></tr>
+    <tr><td>plain SGD</td><td>softmax</td><td class="num">4</td><td class="num">0 of 5</td><td class="num">0 of 5</td><td class="num">0 of 5</td><td class="num">0 of 5</td></tr>
+    <tr><td>plain SGD</td><td>softmax-less</td><td class="num">2</td><td class="num">5 of 5 · 31k</td><td class="num">5 of 5 · 31k</td><td class="num">5 of 5 · 655k</td><td class="num">4 of 5 · 3.63M</td></tr>
+    <tr><td>plain SGD</td><td>softmax-less</td><td class="num">3</td><td class="num">5 of 5 · 92k</td><td class="num">5 of 5 · 302k</td><td class="num">0 of 5</td><td class="num">0 of 5</td></tr>
+    <tr><td>plain SGD</td><td>softmax-less</td><td class="num">4</td><td class="num">5 of 5 · 364k</td><td class="num">4 of 5 · 1.07M</td><td class="num">0 of 5</td><td class="num">0 of 5</td></tr>
+    <tr><td>plain SGD</td><td>softmax-less</td><td class="num">5</td><td class="num">5 of 5 · 1.06M</td><td class="num">3 of 5 · 4.9M</td><td class="num">0 of 5</td><td class="num">0 of 5</td></tr>
+    <tr><td>plain SGD</td><td>softmax-less</td><td class="num">6</td><td class="num">3 of 5 · 2.37M</td><td class="num">0 of 5</td><td class="num">0 of 5</td><td class="num">0 of 5</td></tr>
+    <tr><td>SGD + momentum 0.9</td><td>softmax</td><td class="num">2</td><td class="num">5 of 5 · 36k</td><td class="num">5 of 5 · 138k</td><td class="num">5 of 5 · 922k</td><td class="num">0 of 5</td></tr>
+    <tr><td>SGD + momentum 0.9</td><td>softmax</td><td class="num">3</td><td class="num">5 of 5 · 712k</td><td class="num">2 of 5 · 2.68M</td><td class="num">0 of 5</td><td class="num">0 of 5</td></tr>
+    <tr><td>SGD + momentum 0.9</td><td>softmax</td><td class="num">4</td><td class="num">2 of 5 · 3.24M</td><td class="num">0 of 5</td><td class="num">0 of 5</td><td class="num">0 of 5</td></tr>
+    <tr><td>SGD + momentum 0.9</td><td>softmax</td><td class="num">5</td><td class="num">0 of 5</td><td class="num">0 of 5</td><td class="num">0 of 5</td><td class="num">0 of 5</td></tr>
+    <tr><td>SGD + momentum 0.9</td><td>softmax-less</td><td class="num">2</td><td class="num">5 of 5 · 8k</td><td class="num">5 of 5 · 13k</td><td class="num">4 of 5 · 1.27M</td><td class="num">0 of 5</td></tr>
+    <tr><td>SGD + momentum 0.9</td><td>softmax-less</td><td class="num">3</td><td class="num">5 of 5 · 23k</td><td class="num">5 of 5 · 1.35M</td><td class="num">0 of 5</td><td class="num">0 of 5</td></tr>
+    <tr><td>SGD + momentum 0.9</td><td>softmax-less</td><td class="num">4</td><td class="num">5 of 5 · 74k</td><td class="num">1 of 5 · 156k</td><td class="num">0 of 5</td><td class="num">0 of 5</td></tr>
+    <tr><td>SGD + momentum 0.9</td><td>softmax-less</td><td class="num">5</td><td class="num">4 of 5 · 312k</td><td class="num">0 of 5</td><td class="num">0 of 5</td><td class="num">0 of 5</td></tr>
+    <tr><td>SGD + momentum 0.9</td><td>softmax-less</td><td class="num">6</td><td class="num">4 of 5 · 870k</td><td class="num">0 of 5</td><td class="num">0 of 5</td><td class="num">0 of 5</td></tr>
+  </table>
+    </div>
+    <p>
+      Each cell is seeds that learned, then the median samples over those seeds. “Learned” is the parity
+      coefficient reaching $\tfrac12$ within 5.12M samples. $k$ evenly spaced relevant bits among $n$.
+      After a seed fails at some $n$, larger $n$ are not run for it and count as not learned.
+    </p>
+  </details>
+</figure>
+
+<p>
+  The gap grows sharply with $k$, and at $k = 4$, softmax no longer fits in the budget. With
+  momentum the picture is the same.
+</p>
+
+<p>
+  It turns out that AdamW (<a class="cite" href="#ref-kingma2015">Kingma &amp; Ba 2015</a>; <a class="cite" href="#ref-loshchilov2019">Loshchilov &amp; Hutter 2019</a>) narrows the gap. We ran both optimizers on a longer sequence, with $k$ relevant bits among 32
+  tokens.
+</p>
+
+<div class="tablewrap">
+<table>
+  <tr><th></th><th class="num">$k = 3$</th><th class="num">$k = 4$</th></tr>
+  <tr><td>AdamW, softmax</td><td class="num">5 of 6 · 128k </td><td class="num">1 of 6 · 2.53M </td></tr>
+  <tr><td>AdamW, softmax-less</td><td class="num">6 of 6 · 115k </td><td class="num">3 of 6 · 1.01M </td></tr>
+  <tr><td>SGD + momentum 0.9, softmax</td><td class="num">0 of 6</td><td class="num">0 of 6</td></tr>
+  <tr><td>SGD + momentum 0.9, softmax-less</td><td class="num">5 of 6 · 589k </td><td class="num">2 of 6 · 2.28M </td></tr>
+</table>
+</div>
+<p class="tabcap">
+  <span class="fignum">Table 1.</span>
+  Sparse parity with $k$ relevant bits among 32 tokens. Each cell gives the seeds that
+  learned out of six, then the median samples over those seeds, at that model’s best learning rate.
+  Budget 5.12M samples. “Learned” is accuracy reaching 0.9.
+</p>
+
+<p>
+  Because sparse parity involves recalling which bits contribute to the product, we hypothesize that it
+  benefits from the normalization in softmax attention. This is not tested, however.
+</p>
+
+
+<!-- ===================================== LINEAR ATTENTION AND GDN ===================================== -->
+
+<h2>Linear attention and GDN learn after a plateau</h2>
+
+<p>
+  If averaging is the problem, linear attention and Gated DeltaNet should learn much faster, since
+  they take a signed sum \eqref{eq:sum}. We train all three on full and sparse parity:
+</p>
+
+<figure id="fig-la-full">
+  <div class="legend">
+    <span><i style="width:10px;height:10px;background:var(--s3)"></i>linear attention</span>
+    <span><i style="width:10px;height:10px;background:var(--s4)"></i>GDN</span>
+    <span><i style="width:10px;height:10px;background:var(--s5)"></i>GDN [−1, 1]</span>
+    <span><i style="width:9px;height:9px;border:2px solid var(--ink2)"></i>only some seeds learned, or none</span>
+  </div>
+  <div class="chart" id="chart-la-full"></div>
+<pre hidden id="data-la-full">
+{
+  "x": { "label": "number of bits (full parity)", "values": [4, 6, 8, 10, 12, 14, 16], "prefix": "n = " },
+  "y": { "label": "samples until learned", "min": 1.5e4, "max": 5.12e6, "budget": 5.12e6,
+         "ticks": [3e4, 1e5, 3e5, 1e6], "format": "samples" },
+  "right": 20,
+  "labels": false,
+  "series": [
+    { "name": "linear attention", "series": 3, "values": [46080, 232960, 409600, 1856000, 4135680, 5043200, null],
+      "learned": ["3 of 3", "3 of 3", "3 of 3", "3 of 3", "2 of 3", "1 of 2", "0 of 1"] },
+    { "name": "GDN", "series": 4, "values": [30720, 202240, 791040, 2988800, null, null, null],
+      "learned": ["3 of 3", "3 of 3", "3 of 3", "2 of 3", "0 of 2", "not run", "not run"] },
+    { "name": "GDN [−1, 1]", "series": 5, "values": [23040, 99840, 532480, 1602560, null, null, null],
+      "learned": ["3 of 3", "3 of 3", "3 of 3", "3 of 3", "0 of 3", "not run", "not run"] }
+  ]
+}
+</pre>
+  <figcaption>
+    <span class="fignum">Figure 6.</span>
+    Sample complexity vs the number of bits for recurrent architectures.
+    Full parity, plain SGD, three seeds per cell, median over the seeds that learned. A hollow marker
+    indicates at least one seed did not learn.
+  </figcaption>
+</figure>
+<figure id="fig-la-sparse">
+  <div class="legend">
+    <span><i style="width:10px;height:10px;background:var(--s3)"></i>linear attention</span>
+    <span><i style="width:10px;height:10px;background:var(--s4)"></i>GDN</span>
+    <span><i style="width:10px;height:10px;background:var(--s5)"></i>GDN [−1, 1]</span>
+    <span>thick: k = 3</span>
+    <span>thin: k = 2</span>
+    <span><i style="width:9px;height:9px;border:2px solid var(--ink2)"></i>only some seeds learned, or none</span>
+  </div>
+  <div class="chart" id="chart-la-sparse"></div>
+<pre hidden id="data-la-sparse">
+{
+  "x": { "label": "sequence length n (sparse parity)", "values": [8, 16, 32, 64], "prefix": "n = ", "log": true },
+  "y": { "label": "samples until learned", "min": 1.5e4, "max": 5.12e6, "budget": 5.12e6,
+         "ticks": [3e4, 1e5, 3e5, 1e6], "format": "samples" },
+  "right": 20,
+  "labels": false,
+  "series": [
+    { "name": "linear attention, k = 2", "series": 3, "emphasis": false, "values": [20480, 92160, 253440, 1111040], "learned": ["3 of 3", "3 of 3", "3 of 3", "3 of 3"] },
+    { "name": "GDN, k = 2",              "series": 4, "emphasis": false, "values": [25600, 99840, 366080, 906240],  "learned": ["3 of 3", "3 of 3", "3 of 3", "3 of 3"] },
+    { "name": "GDN [−1, 1], k = 2",      "series": 5, "emphasis": false, "values": [23040, 71680, 302080, 604160],  "learned": ["3 of 3", "3 of 3", "3 of 3", "3 of 3"] },
+    { "name": "linear attention, k = 3", "series": 3, "values": [74240, 404480, 4945920, null],  "learned": ["3 of 3", "3 of 3", "3 of 3", "0 of 3"] },
+    { "name": "GDN, k = 3",              "series": 4, "values": [117760, 650240, 2997760, null], "learned": ["3 of 3", "3 of 3", "1 of 3", "0 of 1"] },
+    { "name": "GDN [−1, 1], k = 3",      "series": 5, "values": [58880, 271360, 3272960, null],  "learned": ["3 of 3", "3 of 3", "2 of 3", "0 of 2"] }
+  ]
+}
+</pre>
+  <figcaption>
+    <span class="fignum">Figure 7.</span>
+    Sample complexity vs sequence length on sparse parity, for $k = 3$ (thick lines)
+    and $k = 2$ (thin lines) evenly spaced relevant bits. Plain SGD, three seeds per cell, median over the seeds. A hollow marker
+    indicates at least one seed did not learn.
+  </figcaption>
+  <details class="more">
+    <summary>Numbers behind this figure</summary>
+    <div class="tablewrap">
+    <table>
+      <tr><th>Model</th><th class="num">$k$</th><th class="num">$n = 8$</th><th class="num">$n = 16$</th><th class="num">$n = 32$</th><th class="num">$n = 64$</th></tr>
+      <tr><td>linear attention</td><td class="num">2</td><td class="num">3 of 3 · 20k</td><td class="num">3 of 3 · 92k</td><td class="num">3 of 3 · 253k</td><td class="num">3 of 3 · 1.11M</td></tr>
+      <tr><td>linear attention</td><td class="num">3</td><td class="num">3 of 3 · 74k</td><td class="num">3 of 3 · 404k</td><td class="num">3 of 3 · 4.95M</td><td class="num">0 of 3</td></tr>
+      <tr><td>GDN</td><td class="num">2</td><td class="num">3 of 3 · 26k</td><td class="num">3 of 3 · 100k</td><td class="num">3 of 3 · 366k</td><td class="num">3 of 3 · 906k</td></tr>
+      <tr><td>GDN</td><td class="num">3</td><td class="num">3 of 3 · 118k</td><td class="num">3 of 3 · 650k</td><td class="num">1 of 3 · 3M</td><td class="num">0 of 1</td></tr>
+      <tr><td>GDN [−1, 1]</td><td class="num">2</td><td class="num">3 of 3 · 23k</td><td class="num">3 of 3 · 72k</td><td class="num">3 of 3 · 302k</td><td class="num">3 of 3 · 604k</td></tr>
+      <tr><td>GDN [−1, 1]</td><td class="num">3</td><td class="num">3 of 3 · 59k</td><td class="num">3 of 3 · 271k</td><td class="num">2 of 3 · 3.27M</td><td class="num">0 of 2</td></tr>
+    </table>
+    </div>
+    <p>Each cell is seeds that learned, then the median samples over those seeds.</p>
+  </details>
+</figure>
+<p>
+  All three learn. On full parity their cost roughly doubles with each added bit. Two
+  things stand out. First, the expressivity literature suggests that widening the spectrum of the state
+  transition is what permits learning parity (<a class="cite" href="#ref-sarrof2024">Sarrof et al. 2024</a>; <a class="cite" href="#ref-grazzi2025">Grazzi et al. 2025</a>). That is not a necessary
+  condition here: plain linear attention, and GDN with $\beta_t \in (0, 1)$, learn parity just fine.
+  Second, nothing is learned gradually. There is no staircase (<a class="cite" href="#ref-abbe2022">Abbe et al. 2022</a>; <a class="cite" href="#ref-abbe2023a">Abbe et al. 2023a</a>). The parity coefficient sits near zero for
+  most of training, and then all of it arrives at once:
+</p>
+
+<figure id="fig-coefficients">
+  <div class="legend">
+    <span><i style="width:10px;height:10px;background:var(--s3)"></i>linear attention, n = 12</span>
+    <span><i style="width:10px;height:10px;background:var(--s5)"></i>GDN [−1, 1], n = 12</span>
+  </div>
+  <div class="chart" id="chart-coefficients"></div>
+<pre hidden id="data-coefficients">
+{
+  "x": { "label": "samples", "min": 0, "max": 4800000, "ticks": [0, 1000000, 2000000, 3000000, 4000000], "format": "samples" },
+  "y": { "label": "output coefficient on the target", "min": -0.06, "max": 1.12, "ticks": [0, 0.5, 1] },
+  "curves": [
+    { "name": "linear attention, n = 12", "series": 3, "points": [[0, 0.0], [4120548, 0.0], [4138082, 0.032], [4155616, 0.102], [4173151, 0.176], [4190685, 0.32], [4208219, 0.452], [4225753, 0.585], [4243288, 0.701], [4260822, 0.81], [4278356, 0.866], [4295890, 0.919], [4313425, 0.94], [4348493, 0.947], [4366027, 0.958], [4383562, 0.972], [4401096, 0.982], [4436164, 0.989], [4523836, 1.0], [4664110, 1.0]] },
+    { "name": "GDN [−1, 1], n = 12", "series": 5, "points": [[0, 0.0], [2859820, 0.0], [2871351, 0.042], [2882883, 0.13], [2894414, 0.222], [2905946, 0.398], [2917477, 0.577], [2929009, 0.757], [2940541, 0.86], [2952072, 0.947], [2963604, 1.0], [3067387, 1.0]] }
+  ]
+}
+</pre>
+  <figcaption>
+    <span class="fignum">Figure 8.</span>
+    The output’s coefficient on the target parity over training, for one run of linear
+    attention and one of GDN [−1, 1] on full parity at $n = 12$.
+  </figcaption>
+</figure>
+<p>
+  Abrupt learning after a long plateau is also reported for networks learning sparse parity
+  (<a class="cite" href="#ref-barak2022">Barak et al. 2022</a>), for transformers (<a class="cite" href="#ref-hoffmann2024">Hoffmann et al. 2024</a>), and for linear attention on in-context regression (<a class="cite" href="#ref-zhang2025">Zhang et al. 2025</a>).
+</p>
+<p>
+  As we saw in class, the plateau length in the single-neuron case reduces to the time it takes to escape the equator of the
+  unit sphere (<a class="cite" href="#ref-benarous2021">Ben Arous et al. 2021</a>; <a class="cite" href="#ref-damian">Damian 2026</a>). Can we derive something similar here?
+</p>
+<h2>Deriving Plateau Length</h2>
+
+
+<p>
+  We model the plateau as a feedback loop (<a class="cite" href="#ref-saxe2014">Saxe et al. 2014</a>). The readout can only grow along the target if the features
+  carry some of it, and the features only move toward the target if the readout already points there.
+  Hence, the parity coefficient should grow exponentially from even a tiny start. The plateau is
+  the time that takes.
+</p>
+
+<h3>Near zero, gradient flow is a linear system</h3>
+
+<p>
+  We focus on the readout $a$, and $h = \E[z \chi_S]$, how much of the target the features carry.
+  Their product is the parity coefficient, $c = a^\top h$. Running gradient flow on the loss
+  \eqref{eq:loss-fourier} with learning rate $\eta$, and keeping only the leading terms, gives
+</p>
+\begin{equation}\label{eq:loop}
+  \dot a = 2\eta\, (h - \Sigma a) , \qquad \dot h = 2\eta\, K a .
+\end{equation}
+<p>
+  The readout is pulled toward $h$, and $h$ is pushed along $K a$. Here $\Sigma$ is the feature
+  covariance from the table of measurements, and $K$ measures how easily the features can move toward
+  the target. This is precisely the tangent kernel (<a class="cite" href="#ref-jacot2018">Jacot et al. 2018</a>) of the features, projected onto the target parity.
+</p>
+
+<details class="more">
+  <summary>Derivation of \eqref{eq:loop}</summary>
+  <p>
+    With $f = a^\top z$ and centered features, $\Sigma = \E[z z^\top]$, the loss is a quadratic in the
+    readout:
+  </p>
+  \[
+  \begin{aligned}
+    L &= \E f^2 - 2\, \E[f \chi_S] + 1 \\
+      &= a^\top \Sigma\, a - 2\, a^\top h + 1 .
+  \end{aligned}
+  \]
+  <p>
+    The other parameters $\theta$ enter only through $h(\theta)$ and $\Sigma(\theta)$. Gradient flow on
+    $(a, \theta)$:
+  </p>
+  \[
+  \begin{aligned}
+    \dot a &= -\eta\, \nabla_a L = 2\eta\, (h - \Sigma a) , \\
+    \dot \theta &= -\eta\, \nabla_\theta L = 2\eta\, J^\top a - \eta\, \nabla_\theta (a^\top \Sigma a) , && J := \frac{\partial h}{\partial \theta} , \\
+    \dot h &= J \dot\theta = 2\eta\, J J^\top a - \eta\, J\, \nabla_\theta (a^\top \Sigma a) \\
+           &= 2\eta\, K a - \eta\, J\, \nabla_\theta (a^\top \Sigma a) , && K := J J^\top .
+  \end{aligned}
+  \]
+  <p>
+    This is not yet a closed system: $K$ and $\Sigma$ depend on $\theta$, and the last term is not a
+    function of $a$ and $h$. The two assumptions below close it. $K$ is a tangent kernel because
+    $J = \E[\chi_S(x)\, \nabla_\theta z(x)]$, so
+  </p>
+  \[
+    K = J J^\top = \E_{x, x'} \Big[ \chi_S(x)\, \chi_S(x')\; \nabla_\theta z(x)\, \nabla_\theta z(x')^\top \Big] ,
+  \]
+  <p>
+    the tangent kernel of the features $\nabla_\theta z(x)\, \nabla_\theta z(x')^\top$ with the target
+    applied on both sides.
+  </p>
+</details>
+
+<aside class="caveat">
+  <b>Assumption 2 (frozen kernel).</b> $K$ and $\Sigma$ keep their initial values for the whole plateau.
+  This is the usual tangent-kernel approximation (<a class="cite" href="#ref-jacot2018">Jacot et al. 2018</a>).
+</aside>
+<aside class="caveat">
+  <b>Assumption 3 (small readout).</b> We drop the term in $\dot h$ that is quadratic in $a$.
+</aside>
+
+<h3>The plateau length</h3>
+
+<p>
+  A linear system grows at the rate of its top eigenvalue. Call that rate $\mu$. Both $a$ and $h$ grow
+  like $e^{2\eta\mu t}$, so $c$ grows like $e^{4\eta\mu t}$, and the plateau ends after
+</p>
+\begin{equation}\label{eq:plateau}
+  T = \frac{\Lambda}{2\eta\, \mu}
+\end{equation}
+<p>
+  steps, where $\Lambda$ is a logarithm of how small $c$ starts. It stays between 3 and 6 in our runs.
+</p>
+
+<details class="more">
+  <summary>Derivation of \eqref{eq:plateau}, and bounds on $\mu$</summary>
+  <p>
+    <em>We used Claude heavily for this derivation and verified it numerically.</em>
+  </p>
+  <p>Try $(a, h) \propto e^{2\eta\lambda t}$ in \eqref{eq:loop}:</p>
+  \[
+  \begin{aligned}
+    \lambda a &= h - \Sigma a , \qquad \lambda h = K a \\
+    \Longrightarrow \quad & \big( \lambda^2 I + \lambda \Sigma - K \big)\, a = 0 .
+  \end{aligned}
+  \]
+  <p>
+    This is a quadratic eigenvalue problem (<a class="cite" href="#ref-tisseur2001">Tisseur &amp; Meerbergen 2001</a>). No assumption that $\Sigma$ and $K$ share eigenvectors is
+    needed. Multiply on the left by $a^\top$ with $\|a\| = 1$:
+  </p>
+  \[
+  \begin{aligned}
+    \lambda^2 + (a^\top \Sigma a)\, \lambda - a^\top K a &= 0 \\
+    \Longrightarrow \quad \lambda &= \tfrac{1}{2} \Big( \sqrt{(a^\top \Sigma a)^2 + 4\, a^\top K a} - a^\top \Sigma a \Big) && \text{(the positive root)} .
+  \end{aligned}
+  \]
+  <p>
+    The largest rate $\mu$ is the maximum of this over unit vectors $a$. Write $\kappa$ for the top
+    eigenvalue of $K$, $a_K$ for its eigenvector, and $\sigma^2 = a_K^\top \Sigma\, a_K$. Then
+  </p>
+  \[
+    \tfrac{1}{2} \Big( \sqrt{\sigma^4 + 4\kappa} - \sigma^2 \Big) \;\le\; \mu \;\le\; \sqrt{\kappa} .
+  \]
+  <p>
+    The upper bound holds because the positive root is at most $\sqrt{a^\top K a} \le \sqrt{\kappa}$, and
+    the lower bound is the root at $a = a_K$. Measured, $\mu / \sqrt{\kappa}$ lies between 0.46 and 0.98
+    in all 28 cases we computed. Along the growing direction,
+  </p>
+  \[
+  \begin{aligned}
+    c(t) = a(t)^\top h(t) &= c_\star\, e^{4\eta\mu t} , \\
+    c(T) = \tfrac{1}{2} \quad \Longrightarrow \quad T &= \frac{\ln(1 / 2c_\star)}{4\eta\mu} = \frac{\Lambda}{2\eta\mu} , \qquad \Lambda := \tfrac{1}{2} \ln \frac{1}{2 c_\star} ,
+  \end{aligned}
+  \]
+  <p>
+    where $c_\star$ is the product of the components of the initial $a$ and $h$ along the growing
+    direction.
+  </p>
+</details>
+
+<p class="key">
+  The plateau lasts $\Lambda / (2\eta\mu)$ steps. Everything about the architecture and the task sits in
+  $\mu$, the top growth rate of the loop at initialization.
+</p>
+
+<h2>Testing the plateau formula</h2>
+
+<p>
+  For each of 20 SGD runs (full parity at $n = 8$ and $10$, and sparse parity with $k = 3$ at $n = 8$), we
+  compute $K$, $\Sigma$, $a$ and $h$ at initialization, integrate \eqref{eq:loop} until
+  $c$ reaches $\tfrac12$, and compare with when the run actually learned.
+</p>
+
+<figure id="fig-plateau-check">
+  <div class="legend">
+    <span><i style="width:10px;height:10px;background:var(--s3)"></i>linear attention</span>
+    <span><i style="width:10px;height:10px;background:var(--s4)"></i>GDN</span>
+    <span><i style="width:10px;height:10px;background:var(--s5)"></i>GDN [−1, 1]</span>
+  </div>
+  <div class="chart" id="chart-plateau-check"></div>
+<pre hidden id="data-plateau-check">
+{
+  "x": { "label": "observed samples until learned", "short": "observed", "min": 4e4, "max": 9e6, "ticks": [1e5, 1e6], "format": "samples" },
+  "y": { "label": "predicted from initialization", "short": "predicted", "min": 4e4, "max": 9e6, "ticks": [1e5, 1e6], "format": "samples" },
+  "lines": [
+    { "from": [4e4, 4e4], "to": [9e6, 9e6] },
+    { "from": [4e4, 8e4], "to": [4.5e6, 9e6], "dash": true },
+    { "from": [8e4, 4e4], "to": [9e6, 4.5e6], "dash": true }
+  ],
+  "groups": [
+    { "name": "linear attention", "series": 3, "points": [[360960, 389120], [409600, 412160], [898560, 944640], [74240, 61952], [58880, 97536], [92160, 134656], [1856000, 6280448], [1679360, 1084672]] },
+    { "name": "GDN", "series": 4, "points": [[680960, 932352], [791040, 552192], [960000, 1411584], [117760, 156160], [84480, 231168], [125440, 251904], [3883520, 5785344]] },
+    { "name": "GDN [−1, 1]", "series": 5, "points": [[645120, 334080], [327680, 651776], [532480, 953088], [1771520, 4408064], [1602560, 3839232]] }
+  ]
+}
+</pre>
+  <figcaption>
+    <span class="fignum">Figure 9.</span>
+    Predicted vs observed sample complexity. The solid line is equality and the dashed lines are a factor of two in either direction.
+  </figcaption>
+</figure>
+
+<p>
+  We observe that the median prediction is 1.5 times the observed value, and 15 of the 20 runs land within a factor of
+  two. All five misses are over-predictions, the worst by 3.4 times at ten bits. We hypothesize this is
+  Assumption 2 giving out, because a long plateau gives the kernel time to grow.
+</p>
+
+<aside class="caveat">
+  <b>Not tested.</b> We have not run this comparison for the two transformers, where Assumption 3 fails.
+</aside>
+
+<h3>Fitting the rate from the starting overlap</h3>
+
+<aside class="caveat">
+  <b>Asterisk.</b> It is about here where we would start to asterisk our results. From this point on
+  there was heavy Claude use, and the assumptions are strong.
+</aside>
+
+<p>
+  Computing $\mu$ for every run is expensive. In a two-layer linear network, we know a mode is learned at a
+  rate set by its correlation with the target (<a class="cite" href="#ref-saxe2014">Saxe et al. 2014</a>). So we
+  assume $\mu \propto \rho_0$, run many seeds, and fit the constant. This is an extremely strong assumption. By \eqref{eq:plateau} we rewrite the plateau length with one constant $C_0$:
+</p>
+\begin{equation}\label{eq:overlap-law}
+  T \approx \frac{C_0}{\eta\, \rho_0} , \qquad C_0 \approx 0.75 .
+\end{equation}
+
+<figure id="fig-overlap">
+  <div class="legend">
+    <span><i style="width:10px;height:10px;background:var(--s3)"></i>linear attention</span>
+    <span><i style="width:10px;height:10px;background:var(--s4)"></i>GDN</span>
+    <span><i style="width:10px;height:10px;background:var(--s5)"></i>GDN [−1, 1]</span>
+  </div>
+  <div class="chart" id="chart-overlap"></div>
+<pre hidden id="data-overlap">
+{
+  "x": { "label": "starting overlap ρ₀²", "short": "overlap ρ₀²", "min": 3e-5, "max": 0.3, "ticks": [1e-4, 1e-3, 1e-2, 1e-1], "format": "pow10" },
+  "y": { "label": "steps to learn × learning rate", "short": "steps × learning rate", "min": 0.6, "max": 200, "ticks": [1, 10, 100], "format": "number" },
+  "lines": [ { "from": [3e-5, 136.9], "to": [0.3, 1.369] } ],
+  "groups": [
+    { "name": "linear attention", "series": 3, "points": [[4.34e-05, 33.5], [7.11e-05, 30.1], [0.000122, 102.0], [0.000137, 105.0], [0.000155, 32.9], [0.000292, 13.4], [0.000324, 24.8], [0.00074, 12.3], [0.0014, 34.1], [0.00142, 11.2], [0.00203, 23.0], [0.00223, 21.5], [0.00696, 8.37], [0.00818, 8.21], [0.00894, 9.8], [0.0149, 5.25], [0.0154, 6.36], [0.0193, 5.97], [0.0199, 5.14], [0.0359, 2.4], [0.048, 2.72], [0.184, 1.32], [0.191, 2.33], [0.198, 1.91]] },
+    { "name": "GDN", "series": 4, "points": [[0.000155, 58.1], [0.000173, 62.1], [0.000506, 108.0], [0.00111, 15.9], [0.00111, 19.4], [0.00128, 18.8], [0.00408, 12.5], [0.00464, 21.1], [0.00522, 26.6], [0.00622, 18.9], [0.00708, 13.5], [0.00771, 9.91], [0.0124, 21.9], [0.0154, 7.58], [0.0156, 7.37], [0.177, 1.48], [0.211, 2.12], [0.212, 2.07]] },
+    { "name": "GDN [−1, 1]", "series": 5, "points": [[6.77e-05, 62.6], [0.000103, 81.2], [0.000146, 25.1], [0.000156, 52.8], [0.000215, 54.3], [0.000476, 70.3], [0.000477, 33.2], [0.000721, 36.7], [0.000772, 9.7], [0.000772, 13.0], [0.000808, 13.6], [0.000893, 18.6], [0.000918, 29.8], [0.00111, 12.5], [0.00512, 24.9], [0.00523, 15.4], [0.00753, 5.62], [0.00814, 4.29], [0.0082, 6.25], [0.0102, 9.06], [0.0103, 6.36], [0.011, 11.4], [0.0113, 5.41], [0.0132, 11.0], [0.0133, 13.4], [0.0162, 6.36], [0.0263, 7.05], [0.0307, 6.78], [0.0499, 3.82], [0.164, 1.7], [0.19, 0.954], [0.208, 1.48]] }
+  ]
+}
+</pre>
+  <figcaption>
+    <span class="fignum">Figure 10.</span>
+    The fit of \eqref{eq:overlap-law}: steps to learn times learning rate against the
+    starting overlap $\rho_0^2$, one point per run.
+  </figcaption>
+</figure>
+
+<details class="more">
+  <summary>How the constant is fitted</summary>
+  <p>
+    <em>We used Claude for the fitting and for the held-out checks below.</em>
+  </p>
+  <p>
+    We take every plain-SGD run that learned and has $\rho_0^2$ below 0.3, which is 74 runs, and
+    compute $T \cdot \eta \cdot \rho_0$ for each: steps to learn, times learning rate, times starting
+    overlap. If the law held exactly this would be the same number for every run.
+  </p>
+  <div class="tablewrap">
+  <table>
+    <tr><th>Summary of $T \eta \rho_0$ over the 74 runs</th><th class="num">Value</th></tr>
+    <tr><td>Geometric mean (the least-squares line with the slope fixed at $-\tfrac12$)</td><td class="num">0.74</td></tr>
+    <tr><td>Median</td><td class="num">0.79</td></tr>
+    <tr><td>Interquartile range</td><td class="num">0.56 to 1.02</td></tr>
+    <tr><td>Slope of $\log T\eta$ against $\log \rho_0^2$ when it is left free</td><td class="num">−0.44</td></tr>
+  </table>
+  </div>
+  <p>
+    We use 0.75. Runs with $\rho_0^2$ above 0.3 are left out because the overlap cannot exceed one, so
+    the law, which is about small starting overlaps, flattens out there. Runs that did not learn are
+    left out because they have no $T$.
+  </p>
+</details>
+
+
+
+
+<p>
+  For full parity, the squared overlap shrinks by a fixed factor $r$
+  with every added bit. By \eqref{eq:overlap-law} the plateau then grows by $1 / \sqrt{r}$ per bit,
+  whatever $C_0$ is.
+</p>
+
+<details class="more">
+  <summary>Where $r$ comes from</summary>
+  <p><em>We used Claude for this derivation.</em></p>
+  <ol>
+    <li>The target is the only parity of degree $n$, so its weight in the features is $M_n$.</li>
+    <li>By \eqref{eq:degree-ratio} with $\varepsilon$ of order one (Assumption 1), $M_{k+1} / M_k = r$ for
+      every $k$, so $M_n \approx M_1\, r^{\,n-1}$.</li>
+    <li>The overlap tracks the weight, $\rho_0^2 \propto M_n$.</li>
+  </ol>
+  \[
+    \Longrightarrow \quad \frac{\rho_0^2(n+1)}{\rho_0^2(n)} = r \quad \Longrightarrow \quad \frac{T(n+1)}{T(n)} = \frac{\rho_0(n)}{\rho_0(n+1)} = \frac{1}{\sqrt{r}} .
+  \]
+  <p>
+    Step 2 needs $r$ and $M_1$ not to change with $n$. Measured, the weights at degrees two and three
+    are flat for $n$ from 8 to 12 (about 0.22 and 0.045 for linear attention and GDN). Step 3 is an
+    observation: for linear attention and GDN the squared overlap is about $10^3$ times the target’s
+    share of the feature variance, for $n$ from 10 to 32. It does not hold for softmax.
+  </p>
+</details>
+
+<div class="tablewrap">
+<table>
+  <tr><th></th><th class="num">Linear attention</th><th class="num">GDN</th><th class="num">GDN [−1, 1]</th></tr>
+  <tr><td>$r$, measured at initialization</td><td class="num">0.29</td><td class="num">0.19</td><td class="num">0.22</td></tr>
+  <tr><td>Predicted growth per bit, $1/\sqrt{r}$</td><td class="num">1.86</td><td class="num">2.29</td><td class="num">2.13</td></tr>
+  <tr><td>Observed growth per bit</td><td class="num">1.79</td><td class="num">2.25</td><td class="num">2.05</td></tr>
+</table>
+</div>
+<p class="tabcap">
+  <span class="fignum">Table 2.</span>
+  Growth of the plateau per added bit on full parity.
+</p>
+
+<h3>Putting everything together</h3>
+
+<p>
+  We can now predict, from a model at initialization, how many samples a run will need to learn within a given budget: we measure $\rho_0$ and apply \eqref{eq:overlap-law}. A run fits when its plateau is
+  shorter than the budget of $T_{\max}$ steps:
+</p>
+\begin{equation}\label{eq:critical}
+  \rho_0 \;\ge\; \rho_\star := \frac{C_0}{\eta\, T_{\max}} .
+\end{equation}
+<p>
+  The overlap shrinks as $n$ grows, so the threshold becomes a critical size $n_\star$, the largest $n$
+  that still fits within a given budget.
+</p>
+<p>
+  To test this, we fit $C_0$ on the sparse-parity
+  runs and predict the full-parity runs, and then the other way round.
+</p>
+
+<figure id="fig-heldout">
+  <div class="legend">
+    <span><i style="width:10px;height:10px;background:var(--s3)"></i>linear attention</span>
+    <span><i style="width:10px;height:10px;background:var(--s4)"></i>GDN</span>
+    <span><i style="width:10px;height:10px;background:var(--s5)"></i>GDN [−1, 1]</span>
+  </div>
+  <div class="chart" id="chart-heldout"></div>
+<pre hidden id="data-heldout">
+{
+  "x": { "label": "observed samples until learned", "short": "observed", "min": 3e4, "max": 8e6, "ticks": [1e5, 1e6], "format": "samples" },
+  "y": { "label": "predicted from the overlap at initialization", "short": "predicted", "min": 3e4, "max": 2.5e7, "ticks": [1e5, 1e6, 1e7], "format": "samples" },
+  "lines": [
+    { "from": [3e4, 3e4], "to": [8e6, 8e6] },
+    { "from": [3e4, 6e4], "to": [8e6, 1.6e7], "dash": true },
+    { "from": [6e4, 3e4], "to": [8e6, 4e6], "dash": true }
+  ],
+  "groups": [
+    { "name": "linear attention", "series": 3, "points": [[64000, 92146], [92160, 88940], [112640, 90432], [248320, 280285], [253440, 323756], [307200, 318530], [360960, 609641], [396800, 437360], [404480, 474426], [409600, 526866], [473600, 418574], [898560, 830078], [1039360, 838608], [1111040, 877379], [1587200, 3182156], [1648640, 1058474], [1679360, 3063063], [1856000, 4244005], [2017280, 6759800], [3737600, 6418543], [4533760, 13689054], [4945920, 3584021], [5043200, 17524965], [5091840, 3374877]] },
+    { "name": "GDN", "series": 4, "points": [[71680, 94098], [99840, 85959], [102400, 86208], [355840, 316365], [366080, 319074], [478720, 450714], [604160, 619675], [650240, 470134], [680960, 350408], [768000, 1187637], [791040, 247990], [906240, 1107495], [936960, 1187637], [960000, 382643], [1021440, 581186], [2094080, 2220424], [2997760, 3011436], [3883520, 1229418]] },
+    { "name": "GDN [−1, 1]", "series": 5, "points": [[46080, 90890], [71680, 86851], [81920, 97581], [184320, 165824], [207360, 438601], [261120, 372101], [271360, 456085], [302080, 436950], [307200, 291294], [307200, 390378], [327680, 211284], [340480, 228283], [437760, 390844], [468480, 1424088], [532480, 322179], [552960, 353531], [604160, 1188176], [629760, 1424088], [645120, 320745], [655360, 1302974], [742400, 512081], [898560, 1239125], [1203200, 517536], [1213440, 3066454], [1438720, 1222057], [1602560, 1695969], [1771520, 1379404], [2549760, 2965467], [2624000, 2701490], [3025920, 4501444], [3394560, 1697099], [3921920, 3898728]] }
+  ]
+}
+</pre>
+  <figcaption>
+    <span class="fignum">Figure 11.</span>
+    Predicted vs observed sample complexity on held-out runs, using \eqref{eq:overlap-law}. The solid line
+    is equality and the dashed lines are a factor of two in either direction.
+  </figcaption>
+</figure>
+
+
+<p>
+  The overlap law \eqref{eq:overlap-law} predicts the plateau length to within a factor of two for 59 of
+  the 74 held-out runs, and whether a run learns within the budget for 141 of 146. Four of the five
+  errors are linear attention on full parity at $n = 10$ to $14$, which learned where
+  \eqref{eq:overlap-law} said it would not.
+</p>
+<p>
+  We can roughly obtain scalings for $n_\star$. We were not able to run a finer-grained analysis due to
+  time.
+</p>
+
+<div class="tablewrap">
+<table>
+  <tr><th>Task</th><th>Model</th><th class="num">Predicted $n_\star$</th><th>Seeds that learned</th></tr>
+  <tr><td>Full parity</td><td>linear attention</td><td class="num">10.6</td><td>3 of 3 at $n = 10$, 2 of 3 at 12, 1 of 2 at 14, 0 of 1 at 16</td></tr>
+  <tr><td>Full parity</td><td>GDN</td><td class="num">10.8</td><td>2 of 3 at $n = 10$, 0 of 2 at 12</td></tr>
+  <tr><td>Full parity</td><td>GDN [−1, 1]</td><td class="num">11.1</td><td>3 of 3 at $n = 10$, 0 of 3 at 12</td></tr>
+  <tr><td>Sparse, $k = 3$</td><td>linear attention</td><td class="num">38</td><td>3 of 3 at $n = 32$, 0 of 3 at 64</td></tr>
+  <tr><td>Sparse, $k = 3$</td><td>GDN</td><td class="num">35</td><td>1 of 3 at $n = 32$, 0 of 1 at 64</td></tr>
+  <tr><td>Sparse, $k = 3$</td><td>GDN [−1, 1]</td><td class="num">39</td><td>2 of 3 at $n = 32$, 0 of 2 at 64</td></tr>
+</table>
+</div>
+<p class="tabcap">
+  <span class="fignum">Table 3.</span>
+  Critical size predicted from the overlap at initialization, against where the plain-SGD runs stop learning in the 5.12M sample budget.
+</p>
+
+<details class="more">
+  <summary>How $n_\star$ is computed</summary>
+  \[
+  \begin{aligned}
+    T \le T_{\max} \quad &\Longleftrightarrow \quad \frac{C_0}{\eta\, \rho_0} \le T_{\max} \quad \Longleftrightarrow \quad \rho_0 \ge \frac{C_0}{\eta\, T_{\max}} = \rho_\star .
+  \end{aligned}
+  \]
+  <p>
+    $n_\star$ is the size at which the median overlap over seeds crosses $\rho_\star^2$. Between the
+    sizes we measured we interpolate $\log \rho_0^2$ linearly in $n$ for full parity, where the overlap
+    falls geometrically, and linearly in $\log n$ for sparse parity, where it falls like a power. For
+    full parity this is the same as
+  </p>
+  \[
+    n_\star = n_0 + \frac{\ln \big( \rho_0^2(n_0) / \rho_\star^2 \big)}{\ln (1/r)} .
+  \]
+  <p>
+    The threshold depends on the learning rate. At $\eta = 0.0053$ and $T_{\max} = 20{,}000$ steps,
+    $\rho_\star^2 \approx 5 \times 10^{-5}$.
+  </p>
+</details>
+
+<h3>Plugging softmax back in</h3>
+
+<p>
+  Can the same reasoning explain the gap between the softmax and softmax-less transformers in Figure 1? We cannot use
+  the overlap law, which was fitted on linear attention and GDN only. What we did measure for the
+  transformers is the gradient signal, and it is built from the same kernel $K$ that sets $\mu$:
+</p>
+\begin{equation}\label{eq:gs}
+  G_S = \|h\|^2 + a^\top K a .
+\end{equation}
+<p>
+  If we assume $\mu \propto \sqrt{G_S}$, the plateau length \eqref{eq:plateau} gives the growth in cost
+  between two sizes with no constants left:
+</p>
+\begin{equation}\label{eq:plug}
+  \frac{T(n+2)}{T(n)} = \frac{\mu(n)}{\mu(n+2)} = \sqrt{\frac{G_S(n)}{G_S(n+2)}} .
+\end{equation}
+
+<details class="more">
+  <summary>Derivation of \eqref{eq:gs} and \eqref{eq:plug}</summary>
+  <p>The parity coefficient is $c = a^\top h$, and its parameters are $a$ and $\theta$:</p>
+  \[
+  \begin{aligned}
+    G_S &= \big\| \nabla_a (a^\top h) \big\|^2 + \big\| \nabla_\theta (a^\top h) \big\|^2 \\
+        &= \|h\|^2 + \| J^\top a \|^2 \\
+        &= \|h\|^2 + a^\top K a .
+  \end{aligned}
+  \]
+  <p>For the ratio, apply \eqref{eq:plateau} at two sizes:</p>
+  \[
+  \begin{aligned}
+    \frac{T(n+2)}{T(n)} &= \frac{\Lambda / \big( 2\eta\, \mu(n+2) \big)}{\Lambda / \big( 2\eta\, \mu(n) \big)} \\
+      &= \frac{\mu(n)}{\mu(n+2)} && (\Lambda, \eta \text{ the same at both sizes}) \\
+      &= \sqrt{\frac{G_S(n)}{G_S(n+2)}} && \big( \text{assuming } \mu \propto \sqrt{G_S} \big) .
+  \end{aligned}
+  \]
+</details>
+
+<div class="tablewrap">
+<table>
+  <tr><th></th><th class="num">Predicted</th><th class="num">Observed</th></tr>
+  <tr><td>Softmax, 6 to 8 bits</td><td class="num">×34</td><td class="num">×24</td></tr>
+  <tr><td>Softmax-less, 6 to 8 bits</td><td class="num">×4.9</td><td class="num">×5.4</td></tr>
+  <tr><td>Softmax-less, 8 to 10 bits</td><td class="num">×5.0</td><td class="num">×7.4</td></tr>
+</table>
+</div>
+<p class="tabcap">
+  <span class="fignum">Table 4.</span>
+  Growth in sample complexity for two more bits of full parity. Predicted by
+  \eqref{eq:plug} from $G_S$ at initialization of the models that were trained. Observed from the median seeds of Figure 1.
+</p>
+
+<p>
+  The separation in Figure 1 is about what the starting signals say it should be.
+</p>
+
+<aside class="caveat">
+  <b>Not rigorous.</b> This is a consistency check, not a prediction. The transformer runs use AdamW,
+  $\mu \propto \sqrt{G_S}$ is an assumption we have not tested, and Assumption 3 fails for the
+  transformers.
+</aside>
+
+
+<h2>Limitations</h2>
+
+<ul>
+  <li>
+    Every result is for models of about half a million parameters trained
+    on at most 5.12M samples. “Does not learn” always means “not within this budget”. While we swept many budgets, we cannot confirm with certainty these results will always generalize. 
+  </li>
+  <li>
+    The plateau analysis leans on strong assumptions. The frozen kernel (Assumption 2) gives out
+    on long plateaus, the small readout (Assumption 3) fails for the transformers, and
+    $\mu \propto \rho_0$ and $\mu \propto \sqrt{G_S}$ are assumed, not derived. The overlap law has a
+    fitted constant, and its held-out test splits by task but shares architectures and seeds.
+  </li>
+  <li>
+    Fixed length. We train and test at one length. We did not check whether the learned
+    solutions length-generalize. If they do not, it is fair to ask whether these are reasonable
+    findings to index on.
+  </li>
+</ul>
+
+
+<!-- ===================================== CONCLUSION ===================================== -->
+
+<h2>Takeaways &amp; Future Directions</h2>
+
+<p><b>Within the scope of the project.</b></p>
+<ul>
+  <li>Can we obtain a somewhat rigorous relationship between the escape rate $\mu$ and the initial overlap?</li>
+  <li>Can we get more predictive sample complexities, or rely on less assumption machinery?</li>
+  <li>The NTK is quite difficult to derive for GDN. Is there a better way to do the feature learning argument?</li>
+</ul>
+<p><b>Beyond.</b></p>
+<ul>
+  <li>At scale, much of this intuition probably no longer holds. one can probably use a hybrid model and everything will probably work</li>
+  <li>
+    Can we mechanistically determine what softmax attention buys, and what the signed-sum behavior buys,
+    in terms of capabilities? Our intuition says recall hinges on softmax.
+  </li>
+  <li>Can we obtain similar results for length generalization?</li>
+</ul>
+
+
+<!-- ===================================== REFERENCES ===================================== -->
+
+<h2>References</h2>
+
+<ul class="refs">
+  <li id="ref-abbe2022">Emmanuel Abbe, Enric Boix-Adserà, and Theodor Misiakiewicz (2022). The merged-staircase property: A necessary and nearly sufficient condition for SGD learning of sparse functions on two-layer neural networks. <i>Proceedings of the 35th Conference on Learning Theory</i>, PMLR 178, 4782–4887.</li>
+  <li id="ref-abbe2023a">Emmanuel Abbe, Enric Boix-Adserà, and Theodor Misiakiewicz (2023a). SGD learning on neural networks: Leap complexity and saddle-to-saddle dynamics. <i>Proceedings of the 36th Conference on Learning Theory</i>, PMLR 195, 2552–2623.</li>
+  <li id="ref-abbe2023b">Emmanuel Abbe, Samy Bengio, Aryo Lotfi, and Kevin Rizk (2023b). Generalization on the unseen, logic reasoning and degree curriculum. <i>Proceedings of the 40th International Conference on Machine Learning</i>, PMLR 202, 31–60. <a href="https://arxiv.org/abs/2301.13105">arXiv:2301.13105</a>.</li>
+  <li id="ref-ali2023">Ameen Ali, Tomer Galanti, and Lior Wolf (2023). Centered self-attention layers. <a href="https://arxiv.org/abs/2306.01610">arXiv:2306.01610</a>.</li>
+  <li id="ref-ba2016">Jimmy Lei Ba, Jamie Ryan Kiros, and Geoffrey E. Hinton (2016). Layer normalization. <a href="https://arxiv.org/abs/1607.06450">arXiv:1607.06450</a>.</li>
+  <li id="ref-barak2022">Boaz Barak, Benjamin L. Edelman, Surbhi Goel, Sham Kakade, Eran Malach, and Cyril Zhang (2022). Hidden progress in deep learning: SGD learns parities near the computational limit. <i>Advances in Neural Information Processing Systems</i> 35. <a href="https://arxiv.org/abs/2207.08799">arXiv:2207.08799</a>.</li>
+  <li id="ref-benarous2021">Gérard Ben Arous, Reza Gheissari, and Aukosh Jagannath (2021). Online stochastic gradient descent on non-convex losses from high-dimensional inference. <i>Journal of Machine Learning Research</i> 22(106):1–51.</li>
+  <li id="ref-bhattamishra2023">Satwik Bhattamishra, Arkil Patel, Varun Kanade, and Phil Blunsom (2023). Simplicity bias in transformers and their ability to learn sparse Boolean functions. <i>Proceedings of the 61st Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers)</i>, 5767–5791.</li>
+  <li id="ref-chiang2022">David Chiang and Peter Cholak (2022). Overcoming a theoretical limitation of self-attention. <i>Proceedings of the 60th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers)</i>, 7654–7664.</li>
+  <li id="ref-damian">Alex Damian (2026). Feature learning. Lecture notes for 18.S995: Topics in Deep Learning Theory, MIT. <a href="https://alex-damian.github.io/18-s995/notes/feature-learning.pdf">alex-damian.github.io/18-s995/notes/feature-learning.pdf</a>.</li>
+  <li id="ref-elfwing2018">Stefan Elfwing, Eiji Uchibe, and Kenji Doya (2018). Sigmoid-weighted linear units for neural network function approximation in reinforcement learning. <i>Neural Networks</i> 107:3–11. <a href="https://arxiv.org/abs/1702.03118">arXiv:1702.03118</a>.</li>
+  <li id="ref-graves2016">Alex Graves (2016). Adaptive computation time for recurrent neural networks. <a href="https://arxiv.org/abs/1603.08983">arXiv:1603.08983</a>.</li>
+  <li id="ref-grazzi2025">Riccardo Grazzi, Julien Siems, Arber Zela, Jörg K. H. Franke, Frank Hutter, and Massimiliano Pontil (2025). Unlocking state-tracking in linear RNNs through negative eigenvalues. <i>International Conference on Learning Representations</i>. <a href="https://arxiv.org/abs/2411.12537">arXiv:2411.12537</a>.</li>
+  <li id="ref-hahn2020">Michael Hahn (2020). Theoretical limitations of self-attention in neural sequence models. <i>Transactions of the Association for Computational Linguistics</i> 8:156–171. <a href="https://doi.org/10.1162/tacl_a_00306">doi:10.1162/tacl_a_00306</a>.</li>
+  <li id="ref-hahn2024">Michael Hahn and Mark Rofin (2024). Why are sensitive functions hard for transformers? <i>Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers)</i>, 14973–15008.</li>
+  <li id="ref-hoffmann2024">David T. Hoffmann, Simon Schrodi, Jelena Bratulić, Nadine Behrmann, Volker Fischer, and Thomas Brox (2024). Eureka-moments in transformers: Multi-step tasks reveal softmax induced optimization problems. <i>Proceedings of the 41st International Conference on Machine Learning</i>, PMLR 235, 18409–18438.</li>
+  <li id="ref-jacot2018">Arthur Jacot, Franck Gabriel, and Clément Hongler (2018). Neural tangent kernel: Convergence and generalization in neural networks. <i>Advances in Neural Information Processing Systems</i> 31. <a href="https://arxiv.org/abs/1806.07572">arXiv:1806.07572</a>.</li>
+  <li id="ref-katharopoulos2020">Angelos Katharopoulos, Apoorv Vyas, Nikolaos Pappas, and François Fleuret (2020). Transformers are RNNs: Fast autoregressive transformers with linear attention. <i>Proceedings of the 37th International Conference on Machine Learning</i>, PMLR 119, 5156–5165.</li>
+  <li id="ref-kimi2025">Kimi Team, Yu Zhang, Zongyu Lin, Xingcheng Yao, et al. (2025). Kimi Linear: An expressive, efficient attention architecture. <a href="https://arxiv.org/abs/2510.26692">arXiv:2510.26692</a>.</li>
+  <li id="ref-kingma2015">Diederik P. Kingma and Jimmy Ba (2015). Adam: A method for stochastic optimization. <i>International Conference on Learning Representations</i>. <a href="https://arxiv.org/abs/1412.6980">arXiv:1412.6980</a>.</li>
+  <li id="ref-loshchilov2019">Ilya Loshchilov and Frank Hutter (2019). Decoupled weight decay regularization. <i>International Conference on Learning Representations</i>. <a href="https://arxiv.org/abs/1711.05101">arXiv:1711.05101</a>.</li>
+  <li id="ref-lu2025">Jiecheng Lu, Xu Han, Yan Sun, Viresh Pati, Yubin Kim, Siddhartha Somani, and Shihao Yang (2025). ZeroS: Zero-sum linear attention for efficient transformers. <i>Advances in Neural Information Processing Systems</i> 38. <a href="https://arxiv.org/abs/2602.05230">arXiv:2602.05230</a>.</li>
+  <li id="ref-minsky1969">Marvin Minsky and Seymour A. Papert (1969). <i>Perceptrons: An Introduction to Computational Geometry</i>. MIT Press, Cambridge, MA.</li>
+  <li id="ref-noci2023">Lorenzo Noci, Chuning Li, Mufan Bill Li, Bobby He, Thomas Hofmann, Chris J. Maddison, and Daniel M. Roy (2023). The shaped transformer: Attention models in the infinite depth-and-width limit. <i>Advances in Neural Information Processing Systems</i> 36.</li>
+  <li id="ref-odonnell2014">Ryan O’Donnell (2014). <i>Analysis of Boolean Functions</i>. Cambridge University Press.</li>
+  <li id="ref-petty2026">Jackson Petty, William Merrill, and Ashish Sabharwal (2026). A fine-grained hierarchy and benchmark for state tracking in language models. <a href="https://arxiv.org/abs/2611.03094">arXiv:2611.03094</a>.</li>
+  <li id="ref-rumelhart1986">David E. Rumelhart, Geoffrey E. Hinton, and Ronald J. Williams (1986). Learning internal representations by error propagation. In David E. Rumelhart, James L. McClelland, and PDP Research Group (eds.), <i>Parallel Distributed Processing: Explorations in the Microstructure of Cognition, Volume 1: Foundations</i>, 318–362. MIT Press, Cambridge, MA.</li>
+  <li id="ref-sarrof2024">Yash Sarrof, Yana Veitsman, and Michael Hahn (2024). The expressive capacity of state space models: A formal language perspective. <i>Advances in Neural Information Processing Systems</i> 37. <a href="https://arxiv.org/abs/2405.17394">arXiv:2405.17394</a>.</li>
+  <li id="ref-saxe2014">Andrew M. Saxe, James L. McClelland, and Surya Ganguli (2014). Exact solutions to the nonlinear dynamics of learning in deep linear neural networks. <i>International Conference on Learning Representations</i>. <a href="https://arxiv.org/abs/1312.6120">arXiv:1312.6120</a>.</li>
+  <li id="ref-schlag2021">Imanol Schlag, Kazuki Irie, and Jürgen Schmidhuber (2021). Linear transformers are secretly fast weight programmers. <i>Proceedings of the 38th International Conference on Machine Learning</i>, PMLR 139, 9355–9366.</li>
+  <li id="ref-stein1981">Charles M. Stein (1981). Estimation of the mean of a multivariate normal distribution. <i>The Annals of Statistics</i> 9:1135–1151.</li>
+  <li id="ref-tisseur2001">Françoise Tisseur and Karl Meerbergen (2001). The quadratic eigenvalue problem. <i>SIAM Review</i> 43(2):235–286.</li>
+  <li id="ref-vaswani2017">Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N. Gomez, Łukasz Kaiser, and Illia Polosukhin (2017). Attention is all you need. <i>Advances in Neural Information Processing Systems</i> 30. <a href="https://arxiv.org/abs/1706.03762">arXiv:1706.03762</a>.</li>
+  <li id="ref-widrow1960">Bernard Widrow and Marcian E. Hoff (1960). Adaptive switching circuits. <i>IRE WESCON Convention Record</i> 4:96–104.</li>
+  <li id="ref-yang2021">Greg Yang and Edward J. Hu (2021). Tensor Programs IV: Feature learning in infinite-width neural networks. <i>Proceedings of the 38th International Conference on Machine Learning</i>, PMLR 139, 11727–11737.</li>
+  <li id="ref-yang2024">Songlin Yang, Bailin Wang, Yu Zhang, Yikang Shen, and Yoon Kim (2024). Parallelizing linear transformers with the delta rule over sequence length. <i>Advances in Neural Information Processing Systems</i> 37. <a href="https://arxiv.org/abs/2406.06484">arXiv:2406.06484</a>.</li>
+  <li id="ref-yang2025">Songlin Yang, Jan Kautz, and Ali Hatamizadeh (2025). Gated delta networks: Improving Mamba2 with delta rule. <i>International Conference on Learning Representations</i>. <a href="https://arxiv.org/abs/2412.06464">arXiv:2412.06464</a>.</li>
+  <li id="ref-zhang2019">Biao Zhang and Rico Sennrich (2019). Root mean square layer normalization. <i>Advances in Neural Information Processing Systems</i> 32. <a href="https://arxiv.org/abs/1910.07467">arXiv:1910.07467</a>.</li>
+  <li id="ref-zhang2025">Yedi Zhang, Aaditya K. Singh, Peter E. Latham, and Andrew M. Saxe (2025). Training dynamics of in-context learning in linear attention. <i>Proceedings of the 42nd International Conference on Machine Learning</i>, PMLR 267, 76047–76087. <a href="https://arxiv.org/abs/2501.16265">arXiv:2501.16265</a>.</li>
+</ul>
+</script>
+
+
+<!-- ============================================================================================ -->
+<!-- ENGINE: renders the post, draws the figures, runs the editor. No text of the post below here. -->
+<!-- ============================================================================================ -->
+<script>
+/*
+  To regenerate the Figure 1 data from the run cache, paste this into softmax_mechanism.ipynb and copy
+  the printed lines into "runs" in the data-full-parity block:
+
+    import json, numpy as np
+    for kind in ("softmax", "identity"):
+        for n in (6, 8, 10):
+            best = None
+            for lr in (3e-4, 1e-3, 3e-3):           # best learning rate per cell: most seeds, then lower median
+                T = [(run(kind, n, lr, s) or {"learn": np.nan})["learn"] for s in range(10)]
+                ok = sorted(float(t) for t in T if np.isfinite(t))
+                key = (len(ok), -np.median(ok) if ok else -np.inf)
+                if best is None or key > best[0]:
+                    best = (key, ok, len(T) - len(ok))
+            print(json.dumps(dict(model=kind, n=n, learned_at_step=best[1], failed=best[2])) + ",")
+*/
+(function () {
+  'use strict';
+  // The file as it was loaded, captured before anything on the page is changed. Used by "Download".
+  const HEAD0 = document.head.innerHTML, BODY0 = document.body.innerHTML, BODYCLASS0 = document.body.className;
+
+  const $ = id => document.getElementById(id);
+  const post = $('post'), ta = $('src'), statusEl = $('status');
+  const FILE_SRC = $('post-source').textContent.replace(/^\n/, '').replace(/\s+$/, '') + '\n';
+  const say = msg => { statusEl.textContent = msg || ''; };
+
+  /* ------------------------------------------------------------------ figures */
+  const esc = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
+  const median = a => { const b = [...a].sort((p, q) => p - q), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+  const fmtSamples = v => v >= 1e6 ? (v / 1e6).toFixed(2).replace(/\.?0+$/, '') + 'M' : Math.round(v / 1e3) + 'k';
+
+  /* Seeds and medians against n. JSON: batch, budget_steps, seeds, average, models, runs. */
+  function drawSeedChart(name, D) {
+    const box = $('chart-' + name), tableEl = $('table-' + name);
+
+    const B = D.batch, budget = D.budget_steps * B, RUNS = D.runs, MODELS = D.models;
+    const samples = r => r.learned_at_step.map(s => s * B);
+    const medianAll = r => median(samples(r).concat(Array(r.failed).fill(Infinity)));   // Infinity if half or more ran out of budget
+    const centre = r => D.average === 'mean' ? (r.learned_at_step.length ? mean(samples(r)) : Infinity) : medianAll(r);
+    const centreName = D.average === 'mean' ? 'mean of the seeds that learned' : 'median seed';
+
+    const W = 700, H = 430, L = 76, R = 14, yFail = 30, yTop = 80, yBot = 376, lo = 20000;
+    const y = v => yBot - Math.log10(v / lo) / Math.log10(budget / lo) * (yBot - yTop);
+    const ns = [...new Set(RUNS.map(r => r.n))].sort((a, b) => a - b);
+    const xg = n => L + (W - L - R) * (ns.indexOf(n) + 0.5) / ns.length;          // both models share one x per n
+    const jit = (i, phase) => (((i * 0.618034 + phase) % 1) - 0.5) * 44;          // fixed, so reloads do not move dots
+
+    let g = '';
+    for (const v of [30e3, 100e3, 300e3, 1e6, 3e6]) {
+      if (v >= budget || y(v) - yTop < 30) continue;          // no tick crowding the budget line
+      g += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/>`;
+      g += `<text x="${L - 10}" y="${y(v) + 4}" text-anchor="end">${fmtSamples(v)}</text>`;
+    }
+    g += `<line class="axis" x1="${L}" x2="${W - R}" y1="${yBot}" y2="${yBot}"/>`;
+    g += `<line class="axis" x1="${L}" x2="${W - R}" y1="${yTop}" y2="${yTop}" stroke-dasharray="3 4"/>`;
+    g += `<text x="${L - 10}" y="${yTop + 4}" text-anchor="end">${fmtSamples(budget)}</text>`;
+    g += `<text x="${W - R}" y="${yTop - 7}" text-anchor="end">budget: ${fmtSamples(budget)} samples</text>`;
+    g += `<text x="${L - 10}" y="${yFail - 3}" text-anchor="end">not learned</text>`;
+    g += `<text x="${L - 10}" y="${yFail + 11}" text-anchor="end">in budget</text>`;
+    g += `<text transform="translate(16 ${(yTop + yBot) / 2}) rotate(-90)" text-anchor="middle">samples until learned</text>`;
+    for (const n of ns) g += `<text x="${xg(n)}" y="${yBot + 22}" text-anchor="middle">n = ${n}</text>`;
+    g += `<text x="${(L + W - R) / 2}" y="${yBot + 44}" text-anchor="middle">number of bits (full parity)</text>`;
+
+    const keys = Object.keys(MODELS);
+    if (D.average !== 'none') for (const key of keys) {
+      const rs = RUNS.filter(r => r.model === key).sort((a, b) => a.n - b.n), cls = 's' + MODELS[key].series;
+      for (let i = 0; i + 1 < rs.length; i++) {
+        const ca = centre(rs[i]), cb = centre(rs[i + 1]);
+        if (!isFinite(ca)) continue;
+        g += `<g class="${cls}"><line class="line${isFinite(cb) ? '' : ' dash'}" x1="${xg(rs[i].n)}" y1="${y(ca)}" x2="${xg(rs[i + 1].n)}" y2="${isFinite(cb) ? y(cb) : yFail}"/></g>`;
+      }
+    }
+    let seedsSvg = '', centresSvg = '';
+    for (const r of RUNS) {
+      const m = MODELS[r.model], cls = 's' + m.series, x0 = xg(r.n), where = `${m.name}, n = ${r.n}`;
+      const total = r.learned_at_step.length + r.failed, phase = keys.indexOf(r.model) * 0.31, S = samples(r);
+      let dots = '';
+      if (D.seeds !== 'none') {
+        const shown = D.seeds === 'best' ? [...S].sort((a, b) => a - b).slice(0, 1) : S;
+        shown.forEach((v, i) => {
+          const x = x0 + (D.seeds === 'best' ? 0 : jit(i, phase));
+          dots += `<circle class="seed" cx="${x}" cy="${y(v)}" r="3.5"/><circle class="hit" cx="${x}" cy="${y(v)}" r="8" data-tip="${esc(where)}: one seed learned after ${fmtSamples(v)} samples"/>`;
+        });
+        if (D.seeds === 'all') for (let i = 0; i < r.failed; i++) {
+          const x = x0 + jit(i + S.length, phase);
+          dots += `<circle class="seed" cx="${x}" cy="${yFail}" r="3.5"/><circle class="hit" cx="${x}" cy="${yFail}" r="8" data-tip="${esc(where)}: this seed did not learn within ${fmtSamples(budget)} samples"/>`;
+        }
+      }
+      seedsSvg += `<g class="${cls}">${dots}</g>`;
+      if (D.average !== 'none') {
+        const mu = centre(r), yy = isFinite(mu) ? y(mu) : yFail;
+        const tip = isFinite(mu) ? `${r.learned_at_step.length} of ${total} seeds learned; ${centreName} at ${fmtSamples(mu)} samples`
+                                 : `${r.learned_at_step.length} of ${total} seeds learned within ${fmtSamples(budget)} samples`;
+        centresSvg += `<g class="${cls}"><circle class="${isFinite(mu) ? 'mean' : 'none'}" cx="${x0}" cy="${yy}" r="6.5"/><circle class="hit" cx="${x0}" cy="${yy}" r="11" data-tip="${esc(where)}: ${tip}"/></g>`;
+      }
+    }
+    g += seedsSvg + centresSvg;
+
+    box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Samples needed to learn full parity for the softmax and softmax-less transformers at 6, 8 and 10 bits. The table under the figure has the numbers.">${g}</svg><div class="tip"></div>`;
+    const tip = box.querySelector('.tip');
+    const show = e => {
+      const t = e.target.closest && e.target.closest('[data-tip]');
+      if (!t) { tip.style.display = 'none'; return; }
+      tip.textContent = t.getAttribute('data-tip'); tip.style.display = 'block';
+      const b = box.getBoundingClientRect();
+      tip.style.left = Math.min(Math.max(e.clientX - b.left + 12, 0), b.width - tip.offsetWidth) + 'px';
+      tip.style.top = (e.clientY - b.top - tip.offsetHeight - 10) + 'px';
+    };
+    box.onpointermove = show; box.onpointerdown = show; box.onpointerleave = () => { tip.style.display = 'none'; };
+
+    if (tableEl) {
+      let rows = '';
+      for (const key of keys) {
+        let prev = null;
+        for (const r of RUNS.filter(q => q.model === key).sort((a, b) => a.n - b.n)) {
+          const S = samples(r), total = S.length + r.failed, med = medianAll(r);
+          const growth = prev && isFinite(prev) ? (isFinite(med) ? '×' + (med / prev).toFixed(med / prev < 10 ? 1 : 0) : 'more than ×' + (budget / prev).toFixed(1)) : '–';
+          rows += `<tr><td>${esc(MODELS[key].name)}</td><td class="num">${r.n}</td><td class="num">${S.length} of ${total}</td>`
+            + `<td class="num">${S.length ? fmtSamples(Math.min(...S)) : '–'}</td>`
+            + `<td class="num">${isFinite(med) ? fmtSamples(med) : 'over ' + fmtSamples(budget)}</td><td class="num">${growth}</td></tr>`;
+          prev = med;
+        }
+      }
+      tableEl.innerHTML = `<table><tr><th>Model</th><th class="num">n</th><th class="num">Seeds learned</th><th class="num">Fastest seed</th>`
+        + `<th class="num">Median seed</th><th class="num">Growth for two more bits</th></tr>${rows}</table>`
+        + `<p style="font-size:.84rem;color:var(--ink2);font-family:var(--sans)">Samples = steps × ${B}. Budget ${fmtSamples(budget)} samples (${D.budget_steps.toLocaleString('en-US')} steps). Learning rate tuned per cell.</p>`;
+    }
+  }
+  /* A line chart on a log y-axis. JSON:
+       x {label, values, prefix, log}
+       y {label, min, max, ticks, format: "pow10" | "percent" | "samples", budget}
+       series [{name, formula, series: 1|2, values, emphasis, learned}]
+     Series with "emphasis": false are drawn thin and unlabelled; the rest are thick, with markers and a
+     label at the end of the line ("labels": false turns the labels off). A null value means "no number here". With y.budget set, a dashed line marks the
+     budget, and a series whose next entry is null with learned "0 of ..." is drawn running up to it.
+     "learned" is an optional list of strings like "3 of 5"; a marker is hollow when not every seed learned. */
+  const SUP = { '-': '⁻', '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹' };
+  const fmtValue = (v, format, isTick) => {
+    if (format === 'percent') return Number((v * 100).toPrecision(2)) + '%';
+    if (format === 'samples') return fmtSamples(v);
+    if (format === 'number') return Number(v.toPrecision(2)).toLocaleString('en-US');
+    if (format === 'pow10') {
+      const e = Math.floor(Math.log10(v) + 1e-9), m = v / Math.pow(10, e);
+      return (isTick ? '' : m.toFixed(1) + ' × ') + '10' + String(e).split('').map(ch => SUP[ch]).join('');
+    }
+    return String(v);
+  };
+
+  function drawLineChart(name, D) {
+    const box = $('chart-' + name), tableEl = $('table-' + name);
+    const W = 700, H = D.height || 400, L = 76, R = D.right || 120, yTop = D.y.budget ? 34 : 16, yBot = H - 54, pad = 18;
+    const xs = D.x.values, xa = xs[0], xb = xs[xs.length - 1], prefix = D.x.prefix || '';
+    const fx = D.x.log ? v => Math.log(v / xa) / Math.log(xb / xa) : v => (v - xa) / (xb - xa);
+    const x = v => L + pad + fx(v) * (W - L - R - 2 * pad);
+    const y = v => yBot - Math.log10(v / D.y.min) / Math.log10(D.y.max / D.y.min) * (yBot - yTop);
+    const f = v => fmtValue(v, D.y.format);
+    const partial = (s, i) => { const m = s.learned && /^(\d+) of (\d+)$/.exec(s.learned[i] || ''); return !!m && +m[1] < +m[2]; };
+    const failed = (s, i) => !!(s.learned && /^0 of /.test(s.learned[i] || ''));
+    const cellText = (s, i) => s.values[i] == null ? ((s.learned && s.learned[i]) || '–') : (s.learned ? s.learned[i] + ' · ' : '') + f(s.values[i]);
+
+    let g = '';
+    for (const t of D.y.ticks) {
+      g += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}"/>`;
+      g += `<text x="${L - 10}" y="${y(t) + 4}" text-anchor="end">${fmtValue(t, D.y.format, true)}</text>`;
+    }
+    if (D.y.budget) {
+      const yb = y(D.y.budget);
+      g += `<line class="axis" x1="${L}" x2="${W - R}" y1="${yb}" y2="${yb}" stroke-dasharray="3 4"/>`;
+      g += `<text x="${L - 10}" y="${yb + 4}" text-anchor="end">${f(D.y.budget)}</text>`;
+      g += `<text x="${W - R}" y="${yb - 7}" text-anchor="end">budget: ${f(D.y.budget)} samples</text>`;
+    }
+    g += `<line class="axis" x1="${L}" x2="${W - R}" y1="${yBot}" y2="${yBot}"/>`;
+    for (const v of xs) g += `<text x="${x(v)}" y="${yBot + 22}" text-anchor="middle">${esc(prefix + v)}</text>`;
+    g += `<text x="${(L + W - R) / 2}" y="${yBot + 44}" text-anchor="middle">${esc(D.x.label)}</text>`;
+    g += `<text transform="translate(16 ${(yTop + yBot) / 2}) rotate(-90)" text-anchor="middle">${esc(D.y.label)}</text>`;
+    g += `<line class="guide" x1="0" x2="0" y1="${yTop}" y2="${yBot}" style="display:none"/>`;
+
+    const thick = D.series.filter(s => s.emphasis !== false), thin = D.series.filter(s => s.emphasis === false);
+    const path = s => {                                         // breaks at nulls
+      let d = '', pen = false;
+      s.values.forEach((v, i) => { if (v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + x(xs[i]).toFixed(1) + ' ' + y(v).toFixed(1) + ' '; pen = true; });
+      return d;
+    };
+    for (const s of thin) g += `<g class="s${s.series}"><path class="thin" d="${path(s)}"/></g>`;
+    const labels = [];
+    for (const s of thick) {
+      let marks = '', end = null;
+      s.values.forEach((v, i) => {
+        if (v != null) { marks += `<circle class="${partial(s, i) ? 'none' : 'pt'}" cx="${x(xs[i])}" cy="${y(v)}" r="4"/>`; end = [x(xs[i]), y(v)]; }
+        else if (D.y.budget && i > 0 && s.values[i - 1] != null && failed(s, i)) {             // ran out of budget here
+          const yb = y(D.y.budget);
+          marks = `<line class="line dash" x1="${x(xs[i - 1])}" y1="${y(s.values[i - 1])}" x2="${x(xs[i])}" y2="${yb}"/>` + marks
+                + `<circle class="none" cx="${x(xs[i])}" cy="${yb}" r="4"/>`;
+          end = [x(xs[i]) - 8, yb + 15];                     // label sits under the budget line
+        }
+      });
+      g += `<g class="s${s.series}"><path class="line" d="${path(s)}"/>${marks}</g>`;
+      if (end) labels.push({ s, x: end[0], y: end[1] });
+    }
+    // labels at the end of each line, pushed apart so they never overlap
+    labels.sort((a, b) => a.y - b.y);
+    for (let i = 1; i < labels.length; i++) if (labels[i].y - labels[i - 1].y < 15 && Math.abs(labels[i].x - labels[i - 1].x) < 80) labels[i].y = labels[i - 1].y + 15;
+    if (D.labels !== false) for (const l of labels) g += `<text class="lab" x="${l.x + 12}" y="${l.y + 4}">${esc(l.s.name)}</text>`;
+
+    box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(D.y.label)} against ${esc(D.x.label)}. The table under the figure has the numbers.">${g}</svg><div class="tip"></div>`;
+
+    // hover: a guide at the nearest x and the values of the labelled series there
+    const svg = box.querySelector('svg'), tip = box.querySelector('.tip'), guide = box.querySelector('.guide');
+    const hide = () => { tip.style.display = 'none'; guide.style.display = 'none'; };
+    const show = e => {
+      const b = svg.getBoundingClientRect(), px = (e.clientX - b.left) * W / b.width;
+      if (px < L || px > W - R + 4) { hide(); return; }
+      let k = 0; xs.forEach((v, i) => { if (Math.abs(x(v) - px) < Math.abs(x(xs[k]) - px)) k = i; });
+      guide.setAttribute('x1', x(xs[k])); guide.setAttribute('x2', x(xs[k])); guide.style.display = '';
+      tip.textContent = prefix + xs[k] + '\n' + thick.map(s => s.name + ': ' + cellText(s, k)).join('\n');
+      tip.style.display = 'block';
+      const bb = box.getBoundingClientRect();
+      tip.style.left = Math.min(Math.max(e.clientX - bb.left + 14, 0), bb.width - tip.offsetWidth) + 'px';
+      tip.style.top = Math.max(e.clientY - bb.top - tip.offsetHeight - 10, 0) + 'px';
+    };
+    box.onpointermove = show; box.onpointerdown = show; box.onpointerleave = hide;
+
+    if (tableEl) {
+      const hasFormula = D.series.some(s => s.formula);
+      tableEl.innerHTML = `<table><tr><th>Version</th>${hasFormula ? '<th>Attention weights</th>' : ''}`
+        + xs.map(v => `<th class="num">${esc(prefix + v)}</th>`).join('') + '</tr>'
+        + D.series.map(s => `<tr><td>${esc(s.name)}</td>${hasFormula ? `<td>${esc(s.formula || '')}</td>` : ''}`
+          + s.values.map((v, i) => `<td class="num">${esc(cellText(s, i))}</td>`).join('') + '</tr>').join('') + '</table>';
+    }
+  }
+
+  /* Horizontal bars. JSON: x {label, max, ticks}, bars [{name, series: 0|1|2, learned, total, median_samples, note}].
+     A bar with "learned": null draws no bar, only its note. */
+  function drawBarChart(name, D) {
+    const box = $('chart-' + name);
+    const W = 700, row = 40, L = 150, R = 200, top = 8, yBot = top + row * D.bars.length, H = yBot + 50;
+    const x = v => L + v / D.x.max * (W - L - R);
+    let g = '';
+    for (const t of D.x.ticks) {
+      g += `<line class="grid" x1="${x(t)}" x2="${x(t)}" y1="${top}" y2="${yBot}"/>`;
+      g += `<text x="${x(t)}" y="${yBot + 18}" text-anchor="middle">${t}</text>`;
+    }
+    g += `<text x="${(L + W - R) / 2}" y="${yBot + 40}" text-anchor="middle">${esc(D.x.label)}</text>`;
+    D.bars.forEach((b, i) => {
+      const cy = top + row * i + row / 2, h = 16, y0 = cy - h / 2;
+      let mark = '', tip = b.name + ': ';
+      if (b.learned == null) {
+        mark = `<text class="note" x="${L + 10}" y="${cy + 4}">${esc(b.note || 'no data')}</text>`;
+        tip += b.note || 'no data';
+      } else {
+        const w = x(b.learned) - L, label = `${b.learned} of ${b.total}` + (b.median_samples ? ` · median ${fmtSamples(b.median_samples)} samples` : '');
+        mark = (w > 8
+          ? `<path class="bar" d="M${L} ${y0} h${w - 4} a4 4 0 0 1 4 4 v${h - 8} a4 4 0 0 1 -4 4 h${-(w - 4)} z"/>`
+          : `<rect class="bar" x="${L}" y="${y0}" width="2" height="${h}"/>`)
+          + `<text class="lab" x="${x(b.learned) + 10}" y="${cy + 4}">${esc(label)}</text>`;
+        tip += label;
+      }
+      g += `<g class="s${b.series}"><text class="lab" x="${L - 12}" y="${cy + 4}" text-anchor="end">${esc(b.name)}</text>${mark}`
+        + `<rect class="hit" x="0" y="${cy - row / 2}" width="${W}" height="${row}" data-tip="${esc(tip)}"/></g>`;
+    });
+    g += `<line class="axis" x1="${L}" x2="${L}" y1="${top}" y2="${yBot}"/>`;
+    box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(D.x.label)}">${g}</svg><div class="tip"></div>`;
+    const tipEl = box.querySelector('.tip');
+    const show = e => {
+      const t = e.target.closest && e.target.closest('[data-tip]');
+      if (!t) { tipEl.style.display = 'none'; return; }
+      tipEl.textContent = t.getAttribute('data-tip'); tipEl.style.display = 'block';
+      const bb = box.getBoundingClientRect();
+      tipEl.style.left = Math.min(Math.max(e.clientX - bb.left + 12, 0), bb.width - tipEl.offsetWidth) + 'px';
+      tipEl.style.top = Math.max(e.clientY - bb.top - tipEl.offsetHeight - 10, 0) + 'px';
+    };
+    box.onpointermove = show; box.onpointerdown = show; box.onpointerleave = () => { tipEl.style.display = 'none'; };
+  }
+
+  /* Points on log-log axes. JSON: x and y {label, short, min, max, ticks, format},
+     lines [{from: [x, y], to: [x, y], dash}], groups [{name, series, points: [[x, y], ...]}]. */
+  function drawScatterChart(name, D) {
+    const box = $('chart-' + name), uid = 'clip-' + name;
+    const W = 700, H = D.height || 430, L = 76, R = 20, yTop = 16, yBot = H - 54;
+    const sx = v => L + Math.log10(v / D.x.min) / Math.log10(D.x.max / D.x.min) * (W - L - R);
+    const sy = v => yBot - Math.log10(v / D.y.min) / Math.log10(D.y.max / D.y.min) * (yBot - yTop);
+    const fxv = (v, tick) => fmtValue(v, D.x.format, tick), fyv = (v, tick) => fmtValue(v, D.y.format, tick);
+    let g = `<defs><clipPath id="${uid}"><rect x="${L}" y="${yTop}" width="${W - L - R}" height="${yBot - yTop}"/></clipPath></defs>`;
+    for (const t of D.y.ticks) {
+      g += `<line class="grid" x1="${L}" x2="${W - R}" y1="${sy(t)}" y2="${sy(t)}"/>`;
+      g += `<text x="${L - 10}" y="${sy(t) + 4}" text-anchor="end">${fyv(t, true)}</text>`;
+    }
+    for (const t of D.x.ticks) {
+      g += `<line class="grid" x1="${sx(t)}" x2="${sx(t)}" y1="${yTop}" y2="${yBot}"/>`;
+      g += `<text x="${sx(t)}" y="${yBot + 22}" text-anchor="middle">${fxv(t, true)}</text>`;
+    }
+    g += `<line class="axis" x1="${L}" x2="${W - R}" y1="${yBot}" y2="${yBot}"/>`;
+    g += `<text x="${(L + W - R) / 2}" y="${yBot + 44}" text-anchor="middle">${esc(D.x.label)}</text>`;
+    g += `<text transform="translate(16 ${(yTop + yBot) / 2}) rotate(-90)" text-anchor="middle">${esc(D.y.label)}</text>`;
+    for (const l of D.lines || [])
+      g += `<line class="ref${l.dash ? ' dash' : ''}" clip-path="url(#${uid})" x1="${sx(l.from[0])}" y1="${sy(l.from[1])}" x2="${sx(l.to[0])}" y2="${sy(l.to[1])}"/>`;
+    for (const grp of D.groups) {
+      let marks = '';
+      for (const [px, py] of grp.points) {
+        marks += `<circle class="pt" cx="${sx(px)}" cy="${sy(py)}" r="4.5"/>`
+          + `<circle class="hit" cx="${sx(px)}" cy="${sy(py)}" r="9" data-tip="${esc(grp.name + '\n' + (D.x.short || 'x') + ': ' + fxv(px) + '\n' + (D.y.short || 'y') + ': ' + fyv(py))}"/>`;
+      }
+      g += `<g class="s${grp.series}">${marks}</g>`;
+    }
+    box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(D.y.label)} against ${esc(D.x.label)}, one point per run.">${g}</svg><div class="tip"></div>`;
+    const tipEl = box.querySelector('.tip');
+    const show = e => {
+      const t = e.target.closest && e.target.closest('[data-tip]');
+      if (!t) { tipEl.style.display = 'none'; return; }
+      tipEl.textContent = t.getAttribute('data-tip'); tipEl.style.display = 'block';
+      const bb = box.getBoundingClientRect();
+      tipEl.style.left = Math.min(Math.max(e.clientX - bb.left + 12, 0), bb.width - tipEl.offsetWidth) + 'px';
+      tipEl.style.top = Math.max(e.clientY - bb.top - tipEl.offsetHeight - 10, 0) + 'px';
+    };
+    box.onpointermove = show; box.onpointerdown = show; box.onpointerleave = () => { tipEl.style.display = 'none'; };
+  }
+
+  /* Curves on linear axes. JSON: x {label, min, max, ticks, format}, y {label, min, max, ticks},
+     marks [{y, label}], curves [{name, series, points: [[x, y], ...]}]. */
+  function drawCurveChart(name, D) {
+    const box = $('chart-' + name);
+    const W = 700, H = D.height || 340, L = 76, R = 20, yTop = 16, yBot = H - 54;
+    const sx = v => L + (v - D.x.min) / (D.x.max - D.x.min) * (W - L - R);
+    const sy = v => yBot - (v - D.y.min) / (D.y.max - D.y.min) * (yBot - yTop);
+    const fx = v => v === 0 ? '0' : fmtValue(v, D.x.format, true);
+    let g = '';
+    for (const t of D.y.ticks) {
+      g += `<line class="grid" x1="${L}" x2="${W - R}" y1="${sy(t)}" y2="${sy(t)}"/>`;
+      g += `<text x="${L - 10}" y="${sy(t) + 4}" text-anchor="end">${t}</text>`;
+    }
+    for (const t of D.x.ticks) g += `<text x="${sx(t)}" y="${yBot + 22}" text-anchor="middle">${fx(t)}</text>`;
+    g += `<line class="axis" x1="${L}" x2="${W - R}" y1="${yBot}" y2="${yBot}"/>`;
+    g += `<text x="${(L + W - R) / 2}" y="${yBot + 44}" text-anchor="middle">${esc(D.x.label)}</text>`;
+    g += `<text transform="translate(16 ${(yTop + yBot) / 2}) rotate(-90)" text-anchor="middle">${esc(D.y.label)}</text>`;
+    for (const m of D.marks || []) {
+      g += `<line class="ref dash" x1="${L}" x2="${W - R}" y1="${sy(m.y)}" y2="${sy(m.y)}"/>`;
+      g += `<text x="${W - R}" y="${sy(m.y) - 6}" text-anchor="end">${esc(m.label)}</text>`;
+    }
+    g += `<line class="guide" x1="0" x2="0" y1="${yTop}" y2="${yBot}" style="display:none"/>`;
+    for (const c of D.curves)
+      g += `<g class="s${c.series}"><path class="line" d="${c.points.map((p, i) => (i ? 'L' : 'M') + sx(p[0]).toFixed(1) + ' ' + sy(p[1]).toFixed(1)).join(' ')}"/></g>`;
+    box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(D.y.label)} against ${esc(D.x.label)}">${g}</svg><div class="tip"></div>`;
+    const svg = box.querySelector('svg'), tip = box.querySelector('.tip'), guide = box.querySelector('.guide');
+    const at = (pts, xv) => {                                  // linear interpolation along a curve
+      if (xv <= pts[0][0]) return pts[0][1];
+      for (let i = 1; i < pts.length; i++) if (xv <= pts[i][0]) { const [x0, y0] = pts[i - 1], [x1, y1] = pts[i]; return y0 + (y1 - y0) * (xv - x0) / ((x1 - x0) || 1); }
+      return pts[pts.length - 1][1];
+    };
+    const hide = () => { tip.style.display = 'none'; guide.style.display = 'none'; };
+    const show = e => {
+      const b = svg.getBoundingClientRect(), px = (e.clientX - b.left) * W / b.width;
+      if (px < L || px > W - R) { hide(); return; }
+      const xv = D.x.min + (px - L) / (W - L - R) * (D.x.max - D.x.min);
+      guide.setAttribute('x1', px); guide.setAttribute('x2', px); guide.style.display = '';
+      tip.textContent = fx(Math.max(xv, 1)) + ' ' + D.x.label + '\n' + D.curves.map(c => c.name + ': ' + at(c.points, xv).toFixed(2)).join('\n');
+      tip.style.display = 'block';
+      const bb = box.getBoundingClientRect();
+      tip.style.left = Math.min(Math.max(e.clientX - bb.left + 14, 0), bb.width - tip.offsetWidth) + 'px';
+      tip.style.top = Math.max(e.clientY - bb.top - tip.offsetHeight - 10, 0) + 'px';
+    };
+    box.onpointermove = show; box.onpointerdown = show; box.onpointerleave = hide;
+  }
+
+  // Every <div class="chart" id="chart-NAME"> is drawn from the JSON in <pre id="data-NAME">.
+  function drawFigures() {
+    post.querySelectorAll('.chart[id^="chart-"]').forEach(box => {
+      const name = box.id.slice(6), dataEl = $('data-' + name);
+      if (!dataEl) return;
+      let D;
+      try { D = JSON.parse(dataEl.textContent); }
+      catch (e) { box.innerHTML = `<div class="err">The data for this figure is not valid JSON: ${esc(e.message)}</div>`; return; }
+      try { (D.runs ? drawSeedChart : D.bars ? drawBarChart : D.groups ? drawScatterChart : D.curves ? drawCurveChart : drawLineChart)(name, D); }
+      catch (e) { box.innerHTML = `<div class="err">Could not draw this figure: ${esc(e.message)}</div>`; }
+    });
+  }
+
+  /* ------------------------------------------------------------------ rendering */
+  function typesetDetails(d) {
+    const waiting = d.querySelectorAll(':scope > .mj-wait');
+    if (!waiting.length) return;
+    waiting.forEach(c => c.classList.remove('mj-wait'));
+    if (window.MathJax && MathJax.typesetPromise) MathJax.typesetPromise([d]).catch(() => {});
+  }
+  function render(src, keepOpen) {
+    const wasOpen = keepOpen ? [...post.querySelectorAll('details')].map(d => d.open) : [];
+    post.innerHTML = src;
+    [...post.querySelectorAll('details')].forEach((d, i) => {
+      if (wasOpen[i]) d.open = true;
+      // math inside a closed drop-down is typeset the first time it is opened
+      if (!d.open) [...d.children].forEach(c => { if (c.tagName !== 'SUMMARY') c.classList.add('mj-wait'); });
+      d.addEventListener('toggle', () => { if (d.open) typesetDetails(d); });
+    });
+    drawFigures();
+    if (window.MathJax && MathJax.typesetPromise) {       // on first load MathJax is not here yet and typesets by itself
+      MathJax.texReset(); MathJax.typesetClear();
+      MathJax.typesetPromise([post]).catch(e => say('Math error: ' + e.message));
+    }
+  }
+
+  /* ------------------------------------------------------------------ editor */
+  const hash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
+  const DRAFT_KEY = 'parity-post-draft:' + hash(FILE_SRC);      // a draft belongs to one version of the file
+  const store = { get() { try { return localStorage.getItem(DRAFT_KEY); } catch (e) { return null; } },
+                  set(v) { try { v == null ? localStorage.removeItem(DRAFT_KEY) : localStorage.setItem(DRAFT_KEY, v); } catch (e) {} } };
+
+  const draft = store.get();
+  let current = draft != null && draft !== FILE_SRC ? draft : FILE_SRC;
+  ta.value = current;
+  render(current, false);
+  if (current !== FILE_SRC) say('Showing edits saved in this browser. Download to keep them, or Revert to file.');
+
+  const setBarHeight = () => document.documentElement.style.setProperty('--barh', $('bar').offsetHeight + 'px');
+  setBarHeight(); window.addEventListener('resize', setBarHeight);
+
+  $('edit-toggle').addEventListener('click', e => {
+    const on = document.body.classList.toggle('editing');
+    e.target.textContent = on ? 'Close editor' : 'Edit source';
+    setBarHeight();
+    if (on) ta.focus();
+  });
+
+  let timer = null;
+  ta.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      current = ta.value; render(current, true); store.set(current === FILE_SRC ? null : current);
+      say(current === FILE_SRC ? '' : 'Edited. The file itself changes only when you download it.');
+    }, 350);
+  });
+  ta.addEventListener('keydown', e => {                    // Tab indents instead of leaving the box
+    if (e.key !== 'Tab' || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
+    e.preventDefault(); ta.setRangeText('  ', ta.selectionStart, ta.selectionEnd, 'end');
+    ta.dispatchEvent(new Event('input'));
+  });
+
+  $('revert').addEventListener('click', () => {
+    current = FILE_SRC; ta.value = current; store.set(null); render(current, true); say('Back to the file as loaded.');
+  });
+
+  function buildFile(text) {
+    const OPEN = '<scr' + 'ipt type="text/plain" id="post-source">', CLOSE = '<' + '/scr' + 'ipt>';
+    const i = BODY0.indexOf(OPEN), j = BODY0.indexOf(CLOSE, i);
+    if (i < 0 || j < 0) return null;
+    const cls = [BODYCLASS0.replace(/\b(editing|final)\b/g, '').trim(), document.body.classList.contains('final') ? 'final' : ''].filter(Boolean).join(' ');
+    return '<!doctype html>\n<html lang="en">\n<head>' + HEAD0 + '</head>\n\n<body' + (cls ? ` class="${cls}"` : '') + '>'
+      + BODY0.slice(0, i + OPEN.length) + '\n' + text.replace(/\s+$/, '') + '\n' + BODY0.slice(j) + '\n</body>\n</html>\n';
+  }
+  window.__buildFile = buildFile;
+
+
+  $('download').addEventListener('click', () => {
+    if (/<\/?script/i.test(ta.value)) { say('Remove the script tag from the source first; it would break the file.'); return; }
+    const file = buildFile(ta.value);
+    if (!file) { say('Could not rebuild the file. Use Copy source and paste it into the file by hand.'); return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([file], { type: 'text/html' }));
+    a.download = (location.pathname.split('/').pop() || 'parity-post.html').replace(/\?.*$/, '') || 'parity-post.html';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    say('Downloaded. If nothing was saved, use Copy source and paste it into the post-source block.');
+  });
+
+  $('copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(ta.value); say('Source copied.'); }
+    catch (e) { ta.focus(); ta.select(); say(document.execCommand && document.execCommand('copy') ? 'Source copied.' : 'Select all in the editor and copy by hand.'); }
+  });
+
+  $('toggle-all').addEventListener('click', e => {
+    const all = [...post.querySelectorAll('details')], open = all.some(d => !d.open);
+    all.forEach(d => { d.open = open; });
+    e.target.textContent = open ? 'Close all drop-downs' : 'Open all drop-downs';
+  });
+
+  const hideNotes = $('hide-notes');
+  hideNotes.checked = document.body.classList.contains('final');
+  hideNotes.addEventListener('change', () => document.body.classList.toggle('final', hideNotes.checked));
+
+  // Double-click a block in the preview to jump to its text in the source.
+  post.addEventListener('dblclick', e => {
+    if (!document.body.classList.contains('editing')) return;
+    const block = e.target.closest('p, h1, h2, h3, li, td, th, summary, figcaption, aside');
+    if (!block) return;
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, {
+      acceptNode: n => n.parentElement.closest('mjx-container') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+    let words = [];
+    for (let n = walker.nextNode(); n && words.length < 5; n = walker.nextNode()) {
+      const w = n.nodeValue.trim().split(/\s+/).filter(Boolean);
+      if (w.join('').length >= 8) words = w.slice(0, 5);
+    }
+    if (!words.length) return;
+    const re = new RegExp(words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'));
+    const m = re.exec(ta.value);
+    if (!m) { say('Could not find that text in the source.'); return; }
+    ta.focus(); ta.setSelectionRange(m.index, m.index + m[0].length);
+    const line = ta.value.slice(0, m.index).split('\n').length, lh = parseFloat(getComputedStyle(ta).lineHeight) || 20;
+    ta.scrollTop = Math.max(0, line * lh - ta.clientHeight / 3);
+  });
+})();
+</script>
+</body>
+</html>
