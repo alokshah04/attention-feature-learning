@@ -1,6 +1,6 @@
 # Code and results for "Analyzing the Training Dynamics of Softmax and Linear Attention for Parity"
 
-Writeup at [alokshah04.github.io/attention-feature-learning]
+Writeup at [alokshah04.github.io/attention-feature-learning](https://alokshah.org/attention-feature-learning/)
 
 This folder collects the notebooks, scripts and cached results the report relies on. It is meant to become a
 standalone repository. The originals in the parent repo are unchanged: these are copies, made 2026-12-10.
