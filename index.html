@@ -1186,7 +1186,7 @@ window.MathJax = {
   transformer changes. We call it the softmax-less transformer.
 </p>
 <p>
-  Every model has width 128 and depth 4, which comes to about half a million parameters. Every run gets
+  Every model has width 128 and depth 4, ~0.53 million parameters. Every run gets
   the same budget: 20,000 steps, each on a fresh batch of 256 random inputs, so 5.12 million samples in
   all. The learning rate is tuned separately for every cell, meaning every combination of model, task
   and $n$. When we say a model did not learn, we mean within this budget.
@@ -1362,11 +1362,7 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 <h2>A heuristic explanation</h2>
 
 <p>
-  TLDR: softmax is an average. The target is a product of bits, and a linear readout can only output
-  what the features already contain, so gradient descent needs some product-of-bits content in the
-  features to get started. We follow the bits through one layer at initialization and count how much of
-  that content comes out. Softmax hands the next layer an average of the tokens, an average of $n$
-  random signs is tiny, and every bit in the product pays that price again.
+  TLDR: softmax is an average.
 </p>
 
 <h3>Softmax is an average plus a small correction</h3>
@@ -1408,8 +1404,7 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 
 <p>
   This $1/N$ dilution of each token is the mechanism behind the limitation results of <a class="cite" href="#ref-hahn2020">Hahn (2020)</a>, and what the
-  fix of <a class="cite" href="#ref-chiang2022">Chiang &amp; Cholak (2022)</a> works against. <a class="cite" href="#ref-hoffmann2024">Hoffmann et al. (2024)</a> also connect slow learning in transformers to small gradients through softmax. What we add is
-  the count below of how it compounds with the number of bits in the product.
+  fix of <a class="cite" href="#ref-chiang2022">Chiang &amp; Cholak (2022)</a> works against. <a class="cite" href="#ref-hoffmann2024">Hoffmann et al. (2024)</a> also connect slow learning in transformers to small gradients through softmax. We show how it compounds with the number of bits in the product.
 </p>
 
 <p>
@@ -1427,8 +1422,7 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 <p>
   A signed sum behaves differently, because nothing is divided by $N$. Its bit part is a sum of $n$
   random signs, of size $\sqrt{n}$. If the part that does not depend on the bits also only adds up to
-  about $\sqrt{n}$, the ratio $\varepsilon$ no longer depends on $n$. That “if” is the one assumption
-  in this section.
+  about $\sqrt{n}$, the ratio $\varepsilon$ no longer depends on $n$. We will assume this holds.
 </p>
 
 <aside class="caveat">
@@ -1475,7 +1469,7 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 </details>
 
 <p>
-  We do not derive $n_\times$, so we check Assumption 1 by measurement. Write
+  We check Assumption 1 by measurement. Write
 </p>
 \begin{equation}\label{eq:bit-share}
   \hat\varepsilon^2 := \frac{\E \| z - \E z \|^2}{\E \| z \|^2}
@@ -1510,8 +1504,7 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
  </figure>
 
 <p>
-  Under softmax $\hat\varepsilon^2$ falls roughly like $1/n$, as the law of large numbers says it
-  should. Without softmax it does not fall until past 64 tokens, where the shared component catches up.
+  Under softmax $\hat\varepsilon^2$ falls roughly like $1/n$, as given by the law of large numbers. Without softmax it does not fall until past 64 tokens, where the shared component catches up.
 </p>
 
 <h3>Every extra bit costs another factor of $n$</h3>
@@ -1679,10 +1672,10 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
 <h2>Sparse parity</h2>
 
 <p>
-  TLDR: the same handicap shows up under SGD, and Adam narrows it.
+  TLDR: the same handicap shows up under SGD, but Adam narrows it.
 </p>
 <p>
-  Sparse parity asks for the product of $k$ particular bits out of $n$ (<a class="cite" href="#ref-barak2022">Barak et al. 2022</a>). \eqref{eq:degree-ratio}
+  Sparse parity requires the product of $k$ particular bits from $n$ (<a class="cite" href="#ref-barak2022">Barak et al. 2022</a>). \eqref{eq:degree-ratio}
   applies unchanged, but implies something different. For full parity the product has $n$
   bits in it, so the cost to softmax compounds as the sequence grows. For sparse parity the product has
   a fixed $k$ bits, so the cost is a fixed power of $n$:
@@ -1898,8 +1891,7 @@ We then trained both models on full parity at $n = 6$, $8$ and $10$:
   </details>
 </figure>
 <p>
-  All three learn. On full parity their cost roughly doubles with each added bit. Two
-  things stand out. First, the expressivity literature suggests that widening the spectrum of the state
+  All three learn. On full parity their cost roughly doubles with each added bit. However, two thing stand out. First, the expressivity literature suggests that widening the spectrum of the state
   transition is what permits learning parity (<a class="cite" href="#ref-sarrof2024">Sarrof et al. 2024</a>; <a class="cite" href="#ref-grazzi2025">Grazzi et al. 2025</a>). That is not a necessary
   condition here: plain linear attention, and GDN with $\beta_t \in (0, 1)$, learn parity just fine.
   Second, nothing is learned gradually. There is no staircase (<a class="cite" href="#ref-abbe2022">Abbe et al. 2022</a>; <a class="cite" href="#ref-abbe2023a">Abbe et al. 2023a</a>). The parity coefficient sits near zero for
